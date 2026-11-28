@@ -1,4 +1,5 @@
 using Sirenix.OdinInspector;
+using Sirenix.Serialization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,7 +8,7 @@ using UnityEngine.Events;
 
 namespace SilverPillar.Core
 {
-    public class SimpleSpawnPool : MonoBehaviour
+    public class SimpleSpawnPool : SerializedMonoBehaviour
     {
         public enum AlignmentSettings
         {
@@ -84,7 +85,7 @@ namespace SilverPillar.Core
         [SerializeField, Tooltip("If an instance is deactivated, it will use that. If not it will trigger this behavior.")] 
         private WhatToDoIfReachedMaxSpawnCount m_WhatToDoIfReachedMaxSpawnCount = WhatToDoIfReachedMaxSpawnCount.Nothing;
         [SerializeField, ShowIf(nameof(m_WhatToDoIfReachedMaxSpawnCount), WhatToDoIfReachedMaxSpawnCount.ReuseExisting)]
-        private ReusingProtocol m_DeactivateBeforeActivatingAgain = ReusingProtocol.DeactivateAndActivate;
+        private ReusingProtocol m_ReusingProtocol = ReusingProtocol.DeactivateAndActivate;
 
 
         [Title("Default Spawn Point")]
@@ -115,6 +116,17 @@ namespace SilverPillar.Core
         [SerializeField]
         private CollisionSpawningSettings m_TriggerSpawningSettings;
 
+        [Title("Conditions To Spawn")]
+        [OdinSerialize, ShowInInspector, Tooltip("Input is object to spawn. If null, will always be able to spawn.")]
+        private ICachedCondition m_SpawnIf;
+
+        private bool m_ConditionNotNull => m_SpawnIf != null;
+
+        [SerializeField, ShowIf(nameof(m_ConditionNotNull))]
+        private bool m_SpawnIfConditionDoesntApply;
+        [SerializeField, ShowIf(nameof(m_ConditionNotNull))]
+        private bool m_PrintWarningIfConditionDoesntApply;
+
         [Title("Events")]
         [SerializeField]
         private UnityEvent<GameObject> m_OnSpawn;
@@ -140,6 +152,29 @@ namespace SilverPillar.Core
             m_Initialized = true;
         }
 
+        private bool CanSpawn(GameObject objectToSpawn)
+        {
+            if (m_SpawnIf != null)
+            {
+                bool spawnConditionsApplies = m_SpawnIf.SetGameObject(objectToSpawn);
+
+                if (!spawnConditionsApplies && m_PrintWarningIfConditionDoesntApply)
+                {
+                    if (m_PrintWarningIfConditionDoesntApply)
+                    {
+                        Debug.LogError($"Spawn Condition didn't apply in {nameof(SimpleSpawnPool)} in {gameObject.name}");
+                    }
+
+                    return m_SpawnIfConditionDoesntApply;
+                }
+
+
+                return m_SpawnIf.IsFulfilled();
+            }
+
+            return true;
+        }
+
 #nullable enable
         public GameObject? Spawn(Vector3 position, Quaternion rotation)
         {
@@ -151,6 +186,7 @@ namespace SilverPillar.Core
 
             if (obj == null)
             {
+
                 switch (m_WhatToDoIfReachedMaxSpawnCount)
                 {
                     case WhatToDoIfReachedMaxSpawnCount.InstantiateMore:
@@ -162,6 +198,11 @@ namespace SilverPillar.Core
 
                         obj = m_Instances.Last();
 
+                        if (!CanSpawn(obj))
+                        {
+                            return null;
+                        }
+
                         obj.transform.SetPositionAndRotation(position, rotation);
                         obj.SetActive(true);
 
@@ -172,8 +213,12 @@ namespace SilverPillar.Core
                         obj = m_Instances[m_NextReuseIndex];
                         m_NextReuseIndex = (m_NextReuseIndex + 1) % m_Instances.Count;
 
+                        if (!CanSpawn(obj))
+                        {
+                            return null;
+                        }
 
-                        switch (m_DeactivateBeforeActivatingAgain)
+                        switch (m_ReusingProtocol)
                         {
                             case ReusingProtocol.DeactivateAndActivate:
                                
@@ -207,6 +252,11 @@ namespace SilverPillar.Core
             }
             else
             {
+                if (!CanSpawn(obj))
+                {
+                    return null;
+                }
+
                 obj.transform.SetPositionAndRotation(position, rotation);
                 obj.SetActive(true);
             }

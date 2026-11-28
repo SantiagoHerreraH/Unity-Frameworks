@@ -1,7 +1,9 @@
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using SilverPillar.EventTools;
 using UnityEngine;
 using UnityEngine.Events;
 
@@ -18,16 +20,29 @@ namespace SilverPillar.Core
             OnEnable
         }
 
+        public enum StopOptions
+        {
+            OnDisable,
+            OnDestroy // Continues while the owner is disabled.
+        }
+
 
         [Title("Auto Calling")]
         [SerializeField]
         private StartOptions m_WhenToAutoStart;
+
+        [SerializeField]
+        private StopOptions m_WhenToAutoStop;
 
         public StartOptions WhenToAutoStart
         {
             get { return m_WhenToAutoStart; }
         }
 
+        public StopOptions WhenToAutoStop
+        {
+            get { return m_WhenToAutoStop; }
+        }
 
         [Title("Timer Data")]
         [OdinSerialize, ShowInInspector]
@@ -49,6 +64,12 @@ namespace SilverPillar.Core
 
         [SerializeField]
         private UnityEvent m_OnPlay;
+
+        [SerializeField]
+        private UnityEvent<float> m_OnValueChange;
+
+        [SerializeField]
+        private UnityEvent<float> m_OnValueChangeUnitPercentage;
 
 
         [Title("Debug")]
@@ -77,6 +98,7 @@ namespace SilverPillar.Core
         public Timer(Timer other)
         {
             m_WhenToAutoStart = other.m_WhenToAutoStart;
+            m_WhenToAutoStop = other.m_WhenToAutoStop;
 
             m_CurrentTime = other.m_CurrentTime;
             m_MaxTimeValue = other.m_MaxTimeValue;
@@ -90,7 +112,11 @@ namespace SilverPillar.Core
             m_OnPause = other.m_OnPause;
             m_OnPlay = other.m_OnPlay;
 
-            m_HasStarted = other.m_HasStarted;
+            m_OnValueChange = other.m_OnValueChange;
+            m_OnValueChangeUnitPercentage = other.m_OnValueChangeUnitPercentage;
+
+            // A clone has no controller or active execution yet.
+            m_HasStarted = false;
         }
 
         public Timer Clone()
@@ -252,433 +278,483 @@ namespace SilverPillar.Core
                 return;
             }
 
-            m_CurrentTime = m_TimerType.IncreaseTime(m_CurrentTime);
+            // Clamp before notifying so the final event agrees with CurrentTime.
+            m_CurrentTime = Mathf.Min(
+                m_TimerType.IncreaseTime(m_CurrentTime), m_MaxTimeValue);
 
-            // Prevent CurrentTime from continuing beyond the maximum.
-            if (m_CurrentTime > m_MaxTimeValue)
-            {
-                m_CurrentTime = m_MaxTimeValue;
-            }
+            float currentTime = m_CurrentTime;
+            float unitPercentage = m_MaxTimeValue > 0f
+                ? Mathf.Clamp01(currentTime / m_MaxTimeValue)
+                : 0f;
+
+            m_OnValueChange?.Invoke(currentTime);
+            m_OnValueChangeUnitPercentage?.Invoke(unitPercentage);
         }
     }
 
 
     public class TimerController : SerializedMonoBehaviour
     {
-        [OdinSerialize, ShowInInspector, DictionaryDrawerSettings(DisplayMode = DictionaryDisplayOptions.Foldout, KeyLabel = "Timer Name", ValueLabel = "Timer Data")]
+        [OdinSerialize, ShowInInspector, DictionaryDrawerSettings(
+            DisplayMode = DictionaryDisplayOptions.Foldout,
+            KeyLabel = "Timer Name", ValueLabel = "Timer Data")]
         private Dictionary<TimerName, Timer> m_Timers = null;
 
+        private sealed class TimerEntry
+        {
+            public Timer Timer;
+            public ActiveTimers Group;
+            public int Index = -1;
+            public ulong Revision;
+            public ulong LastTick;
+        }
 
-        /// <summary>
-        /// Active timers always occupy:
-        ///
-        /// [0, m_ActivatedTimers)
-        ///
-        /// Inactive timers occupy:
-        ///
-        /// [m_ActivatedTimers, Count)
-        ///
-        /// This means Update only needs to iterate through active timers.
-        /// </summary>
-        private List<Timer> m_TimersList = null;
+        // Only active timers occupy these lists. Inactive timers have Index = -1.
+        private sealed class ActiveTimers
+        {
+            public readonly List<TimerEntry> Items = new();
+            public ulong TickVersion;
+            public int NextIndex;
+            public bool IsTicking;
+        }
 
-        private int m_ActivatedTimers;
+        private readonly ActiveTimers m_LocalTimers = new();
+        private readonly ActiveTimers m_PersistentTimers = new();
+        private readonly List<TimerEntry> m_AllTimers = new();
+        private readonly List<TimerEntry> m_StopOnDisableTimers = new();
+        private Dictionary<TimerName, TimerEntry> m_Entries;
 
-        private bool m_IsInitialized = false;
-
+        private Coroutine m_PersistentCoroutine;
+        private bool m_IsInitialized;
+        private bool m_IsDisabling;
+        private bool m_IsDestroying;
 
         private void Awake()
         {
             Initialize();
-
             AutoStartTimers(Timer.StartOptions.Awake);
         }
-
 
         private void OnEnable()
         {
             Initialize();
-
             AutoStartTimers(Timer.StartOptions.OnEnable);
         }
-
 
         private void Start()
         {
             Initialize();
-
             AutoStartTimers(Timer.StartOptions.Start);
         }
 
+        private void OnDisable()
+        {
+            if (!m_IsInitialized || m_IsDestroying)
+            {
+                return;
+            }
+
+            m_IsDisabling = true;
+            try
+            {
+                // Includes paused timers, not only active ones.
+                for (int i = 0; i < m_StopOnDisableTimers.Count; i++)
+                {
+                    FinishTimer(m_StopOnDisableTimers[i]);
+                }
+            }
+            finally
+            {
+                m_IsDisabling = false;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            m_IsDestroying = true;
+
+            Coroutine coroutine = m_PersistentCoroutine;
+            m_PersistentCoroutine = null;
+
+            // If destruction originates inside a timer callback, allow the
+            // currently executing iterator to exit rather than stopping itself.
+            if (coroutine != null && !m_PersistentTimers.IsTicking)
+            {
+                CoroutineController.Stop(coroutine);
+            }
+
+            for (int i = 0; i < m_AllTimers.Count; i++)
+            {
+                FinishTimer(m_AllTimers[i]);
+            }
+        }
 
         private void Initialize()
         {
-            if (m_IsInitialized)
+            if (m_IsInitialized || m_IsDestroying)
             {
                 return;
             }
 
-            m_TimersList = new List<Timer>();
-            m_ActivatedTimers = 0;
+            int count = m_Timers?.Count ?? 0;
+            m_Entries = new Dictionary<TimerName, TimerEntry>(count);
+            m_AllTimers.Capacity = count;
 
             if (m_Timers != null)
             {
+                // Multiple names referencing the same Timer share one entry.
+                var uniqueTimers = new Dictionary<Timer, TimerEntry>(count);
+
                 foreach (KeyValuePair<TimerName, Timer> item in m_Timers)
                 {
-                    if (item.Value == null)
+                    Timer timer = item.Value;
+
+                    if (timer == null)
                     {
                         Debug.LogError(
                             $"{nameof(TimerController)} in {gameObject.name}: " +
-                            $"Timer '{item.Key}' is NULL.");
-
+                            $"Timer '{item.Key}' is NULL.", this);
                         continue;
                     }
 
-                    if (!item.Value.SetGameObject(gameObject))
+                    if (uniqueTimers.TryGetValue(timer, out TimerEntry existing))
+                    {
+                        m_Entries.Add(item.Key, existing);
+                        continue;
+                    }
+
+                    if (!timer.SetGameObject(gameObject))
                     {
                         Debug.LogError(
                             $"{nameof(TimerController)} in {gameObject.name}: " +
-                            $"Timer '{item.Key}' could not be initialized.");
+                            $"Timer '{item.Key}' could not be initialized.", this);
+                        continue;
                     }
 
-                    m_TimersList.Add(item.Value);
+                    bool persistent = timer.WhenToAutoStop == Timer.StopOptions.OnDestroy;
+                    var entry = new TimerEntry
+                    {
+                        Timer = timer,
+                        Group = persistent ? m_PersistentTimers : m_LocalTimers
+                    };
+
+                    uniqueTimers.Add(timer, entry);
+                    m_Entries.Add(item.Key, entry);
+                    m_AllTimers.Add(entry);
+
+                    if (!persistent)
+                    {
+                        m_StopOnDisableTimers.Add(entry);
+                    }
                 }
             }
 
+            // Reserve enough capacity so start/play never resize active lists.
+            m_LocalTimers.Items.Capacity = m_StopOnDisableTimers.Count;
+            m_PersistentTimers.Items.Capacity =
+                m_AllTimers.Count - m_StopOnDisableTimers.Count;
             m_IsInitialized = true;
         }
 
-
         private void Update()
         {
-            if (!m_IsInitialized)
+            Tick(m_LocalTimers);
+        }
+
+        private IEnumerator ExecutePersistentTimers()
+        {
+            try
             {
-                Initialize();
-            }
+                // StartCoroutine runs synchronously up to its first yield.
+                // Let the returned handle be assigned before invoking callbacks.
+                yield return null;
 
-            int index = 0;
-
-            /*
-             * Don't use a normal for loop here.
-             *
-             * When a timer finishes, DeactivateTimer swaps another active
-             * timer into the current index. We therefore need to process
-             * that timer before advancing the index.
-             */
-            while (index < m_ActivatedTimers)
-            {
-                Timer timer = m_TimersList[index];
-
-                timer.Update();
-
-                if (timer.IsFinished())
+                while (!m_IsDestroying && this != null &&
+                       m_PersistentTimers.Items.Count != 0)
                 {
-                    FinishTimer(timer);
+                    Tick(m_PersistentTimers);
 
-                    // Don't increment index because another active timer
-                    // may now occupy this position.
-                    continue;
+                    if (m_IsDestroying || this == null ||
+                        m_PersistentTimers.Items.Count == 0)
+                    {
+                        break;
+                    }
+
+                    yield return null;
                 }
-
-                index++;
+            }
+            finally
+            {
+                m_PersistentCoroutine = null;
             }
         }
 
-
-        // -------------------------------------------------------------------
-        // Public API
-        // -------------------------------------------------------------------
-
-        /// <summary>
-        /// Starts/restarts a timer from zero.
-        /// </summary>
-        public void StartTimer(TimerName timerName)
+        private bool EnsurePersistentCoroutine()
         {
-            Initialize();
+            if (m_PersistentCoroutine != null)
+            {
+                return true;
+            }
 
-            if (!TryGetTimer(timerName, out Timer timer))
+            // The owner, not an arbitrary scene unload, controls its lifetime.
+            m_PersistentCoroutine = CoroutineController.Run(
+                ExecutePersistentTimers(), stopOnSceneEnd: false);
+
+            if (m_PersistentCoroutine != null)
+            {
+                return true;
+            }
+
+            Debug.LogError(
+                $"{nameof(TimerController)} could not start its persistent timer coroutine.",
+                this);
+            return false;
+        }
+
+        private void Tick(ActiveTimers group)
+        {
+            if (group.Items.Count == 0 || group.IsTicking || m_IsDestroying)
             {
                 return;
             }
 
-            timer.StartTimer();
-            ActivateTimer(timer);
+            group.IsTicking = true;
+            unchecked { group.TickVersion++; }
+            ulong tick = group.TickVersion;
+            group.NextIndex = 0;
+
+            try
+            {
+                while (!m_IsDestroying && group.NextIndex < group.Items.Count)
+                {
+                    TimerEntry entry = group.Items[group.NextIndex++];
+
+                    // Swap-removal may rewind the cursor. Never tick twice.
+                    if (entry.LastTick == tick)
+                    {
+                        continue;
+                    }
+
+                    entry.LastTick = tick;
+                    ulong revision = entry.Revision;
+                    Timer timer = entry.Timer;
+                    timer.Update();
+
+                    // Listeners may pause, end or restart the timer in Update.
+                    if (entry.Index >= 0 && entry.Revision == revision &&
+                        timer.HasStarted && timer.IsFinished())
+                    {
+                        FinishTimer(entry);
+                    }
+                }
+            }
+            finally
+            {
+                group.IsTicking = false;
+            }
+        }
+
+        // Public API
+
+        public void StartTimer(TimerName timerName)
+        {
+            if (TryGetTimer(timerName, out TimerEntry entry))
+            {
+                StartEntry(entry);
+            }
         }
 
         public bool IsFinished(TimerName timerName)
         {
-            Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
-            {
-                return false;
-            }
-
-            return timer.IsFinished();
+            return TryGetTimer(timerName, out TimerEntry entry) &&
+                   entry.Timer.IsFinished();
         }
-
 
         public void ResetTimer(TimerName timerName)
         {
-            Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
+            if (TryGetTimer(timerName, out TimerEntry entry))
             {
-                return;
+                entry.Timer.ResetTimer();
             }
-
-            timer.ResetTimer();
         }
-
 
         public bool SetMaxTime(TimerName timerName, float max)
         {
-            Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
-            {
-                return false;
-            }
-
-            return timer.SetMaxTime(max);
+            return TryGetTimer(timerName, out TimerEntry entry) &&
+                   entry.Timer.SetMaxTime(max);
         }
-
 
         public void RecalculateMaxTime(TimerName timerName, bool reset)
         {
-            Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
+            if (TryGetTimer(timerName, out TimerEntry entry))
             {
-                return;
+                entry.Timer.RecalculateMaxTime(reset);
             }
-
-            timer.RecalculateMaxTime(reset);
         }
-
 
         public void Pause(TimerName timerName)
         {
-            Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
+            if (!TryGetTimer(timerName, out TimerEntry entry) || entry.Index < 0)
             {
                 return;
             }
 
-            // Already paused/inactive.
-            if (!IsTimerActive(timer))
-            {
-                return;
-            }
-
-            DeactivateTimer(timer);
-            timer.Pause();
+            DeactivateTimer(entry);
+            entry.Timer.Pause();
         }
-
 
         public void Play(TimerName timerName)
         {
-            Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
+            if (!TryGetTimer(timerName, out TimerEntry entry) || entry.Index >= 0)
             {
                 return;
             }
 
-            // Already playing.
-            if (IsTimerActive(timer))
+            if (!CanActivate(entry))
             {
                 return;
             }
 
-            /*
-             * If this timer has never been started, or it previously
-             * completed, Play behaves like StartTimer.
-             *
-             * Otherwise it is simply resuming from Pause.
-             */
-            if (!timer.HasStarted || timer.IsFinished())
+            ActivateTimer(entry);
+
+            if (!entry.Timer.HasStarted || entry.Timer.IsFinished())
             {
-                timer.StartTimer();
+                entry.Timer.StartTimer();
             }
             else
             {
-                timer.Play();
+                entry.Timer.Play();
             }
-
-            ActivateTimer(timer);
         }
 
+        public void End(TimerName timerName)
+        {
+            if (TryGetTimer(timerName, out TimerEntry entry))
+            {
+                FinishTimer(entry);
+            }
+        }
 
-        // -------------------------------------------------------------------
-        // Auto Start
-        // -------------------------------------------------------------------
+        public bool IsTimerActive(TimerName timerName)
+        {
+            return TryGetTimer(timerName, out TimerEntry entry) && entry.Index >= 0;
+        }
+
+        // Lifecycle and active list management
 
         private void AutoStartTimers(Timer.StartOptions startOption)
         {
-            if (m_TimersList == null)
+            for (int i = 0; i < m_AllTimers.Count; i++)
+            {
+                TimerEntry entry = m_AllTimers[i];
+                if (entry.Timer.WhenToAutoStart == startOption)
+                {
+                    StartEntry(entry);
+                }
+            }
+        }
+
+        private void StartEntry(TimerEntry entry)
+        {
+            if (!CanActivate(entry))
             {
                 return;
             }
 
-            foreach (Timer timer in m_TimersList)
+            // Activate first so OnStart listeners can pause or end this run.
+            ActivateTimer(entry);
+            entry.Timer.StartTimer();
+        }
+
+        private bool CanActivate(TimerEntry entry)
+        {
+            if (m_IsDestroying)
             {
-                if (timer == null)
-                {
-                    continue;
-                }
-
-                if (timer.WhenToAutoStart != startOption)
-                {
-                    continue;
-                }
-
-                timer.StartTimer();
-                ActivateTimer(timer);
+                return false;
             }
+
+            if (entry.Group == m_LocalTimers)
+            {
+                return !m_IsDisabling && isActiveAndEnabled;
+            }
+
+            return EnsurePersistentCoroutine();
         }
 
-
-        // -------------------------------------------------------------------
-        // Internal Timer Management
-        // -------------------------------------------------------------------
-
-        private void FinishTimer(Timer timer)
+        private void ActivateTimer(TimerEntry entry)
         {
-            DeactivateTimer(timer);
+            unchecked { entry.Revision++; }
 
-            timer.End();
-        }
-
-
-        /// <summary>
-        /// Moves the timer into the active portion of m_TimersList.
-        /// </summary>
-        private void ActivateTimer(Timer timer)
-        {
-            if (timer == null)
+            if (entry.Index >= 0)
             {
                 return;
             }
 
-            int index = m_TimersList.IndexOf(timer);
+            List<TimerEntry> items = entry.Group.Items;
+            entry.Index = items.Count;
+            items.Add(entry);
+        }
 
+        private void DeactivateTimer(TimerEntry entry)
+        {
+            unchecked { entry.Revision++; }
+
+            int index = entry.Index;
             if (index < 0)
             {
                 return;
             }
 
-            // Timer is already active.
-            if (index < m_ActivatedTimers)
+            ActiveTimers group = entry.Group;
+            List<TimerEntry> items = group.Items;
+            int lastIndex = items.Count - 1;
+
+            if (index != lastIndex)
             {
-                return;
+                TimerEntry moved = items[lastIndex];
+                items[index] = moved;
+                moved.Index = index;
             }
 
-            SwapTimers(index, m_ActivatedTimers);
+            items.RemoveAt(lastIndex);
+            entry.Index = -1;
 
-            m_ActivatedTimers++;
+            // A callback may remove an item before the iteration cursor.
+            // Revisit that position so the swapped-in item cannot be skipped.
+            if (group.IsTicking && index < group.NextIndex)
+            {
+                group.NextIndex = index;
+            }
         }
 
-
-        /// <summary>
-        /// Removes the timer from the active portion of m_TimersList.
-        /// </summary>
-        private void DeactivateTimer(Timer timer)
+        private void FinishTimer(TimerEntry entry)
         {
-            if (timer == null)
-            {
-                return;
-            }
-
-            int index = m_TimersList.IndexOf(timer);
-
-            if (index < 0)
-            {
-                return;
-            }
-
-            // Timer is already inactive.
-            if (index >= m_ActivatedTimers)
-            {
-                return;
-            }
-
-            m_ActivatedTimers--;
-
-            SwapTimers(index, m_ActivatedTimers);
+            DeactivateTimer(entry);
+            entry.Timer.End();
         }
-        public bool IsTimerActive(TimerName timerName)
+
+        private bool TryGetTimer(TimerName timerName, out TimerEntry entry)
         {
+            entry = null;
+
+            if (m_IsDestroying)
+            {
+                return false;
+            }
+
             Initialize();
-
-            if (!TryGetTimer(timerName, out Timer timer))
-            {
-                return false;
-            }
-
-            return IsTimerActive(timer);
-        }
-
-        private bool IsTimerActive(Timer timer)
-        {
-            if (timer == null)
-            {
-                return false;
-            }
-
-            int index = m_TimersList.IndexOf(timer);
-
-            return index >= 0 && index < m_ActivatedTimers;
-        }
-
-
-        private void SwapTimers(int firstIndex, int secondIndex)
-        {
-            if (firstIndex == secondIndex)
-            {
-                return;
-            }
-
-            Timer temp = m_TimersList[firstIndex];
-
-            m_TimersList[firstIndex] = m_TimersList[secondIndex];
-            m_TimersList[secondIndex] = temp;
-        }
-
-
-        // -------------------------------------------------------------------
-        // Lookup
-        // -------------------------------------------------------------------
-
-        private bool TryGetTimer(TimerName timerName, out Timer timer)
-        {
-            timer = null;
 
             if (timerName == null)
             {
-                Debug.LogError(
-                    $"{nameof(TimerController)} in {gameObject.name}: " +
-                    $"{nameof(timerName)} is NULL.");
-
+                Debug.LogError($"{nameof(TimerController)}: timer name is NULL.", this);
                 return false;
             }
 
-            if (m_Timers == null)
+            if (!m_Entries.TryGetValue(timerName, out entry))
             {
                 Debug.LogError(
                     $"{nameof(TimerController)} in {gameObject.name}: " +
-                    $"{nameof(m_Timers)} is NULL.");
-
-                return false;
-            }
-
-            if (!m_Timers.TryGetValue(timerName, out timer) || timer == null)
-            {
-                Debug.LogError(
-                    $"{nameof(TimerController)} in {gameObject.name}: " +
-                    $"Timer '{timerName.name}' was not found.");
-
+                    $"Timer '{timerName.name}' was not found or could not be initialized.", this);
                 return false;
             }
 

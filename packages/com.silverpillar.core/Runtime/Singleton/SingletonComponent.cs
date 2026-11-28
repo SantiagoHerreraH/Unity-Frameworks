@@ -1,4 +1,5 @@
 ﻿using UnityEngine;
+using UnityEngine.SceneManagement;
 using Sirenix.OdinInspector;
 using System;
 
@@ -32,25 +33,36 @@ namespace SilverPillar.Core
 #endif
 
     /// <summary>
-    /// Generic singleton base class for MonoBehaviours using Odin's SerializedMonoBehaviour.
-    /// Provides a thread-safe, scene-persistent singleton pattern with full lifecycle control.
+    /// Generic singleton base class for MonoBehaviours using Odin's
+    /// SerializedMonoBehaviour.
+    /// Provides a scene-persistent singleton pattern with lifecycle control.
     /// </summary>
     public abstract class SingletonComponent<T> : SerializedMonoBehaviour
         where T : SingletonComponent<T>
     {
-        // ─── Inspector ───────────────────────────────────────────────────────────
+        // ─── Inspector ───────────────────────────────────────────────────────
 
         [TitleGroup("Singleton Settings")]
         [Tooltip("If true, this GameObject will persist across scene loads.")]
-        [SerializeField] private bool m_Persistent = true;
+        [SerializeField, ShowIf(nameof(IsPersistenceConfigurable))]
+        private bool m_Persistent = true;
 
-        // ─── Static State ────────────────────────────────────────────────────────
+        protected virtual bool IsPersistenceConfigurable => true;
+
+        public virtual bool IsPersistent => m_Persistent;
+
+        // ─── Static State ────────────────────────────────────────────────────
 
         private static T m_Instance;
         private static readonly object m_Lock = new object();
         private static bool m_ApplicationIsQuitting = false;
 
-        // ─── Public API ──────────────────────────────────────────────────────────
+        // ─── Instance State ──────────────────────────────────────────────────
+
+        private bool m_Initialized;
+        private bool m_HasShutdown;
+
+        // ─── Public API ──────────────────────────────────────────────────────
 
         /// <summary>
         /// Returns the singleton instance. Returns null during application quit.
@@ -61,7 +73,9 @@ namespace SilverPillar.Core
             {
                 if (m_ApplicationIsQuitting)
                 {
-                    Debug.LogWarning($"[SingletonComponent] Instance of '{typeof(T).Name}' requested after application quit.");
+                    Debug.LogWarning(
+                        $"[SingletonComponent] Instance of '{typeof(T).Name}' requested after application quit.");
+
                     return null;
                 }
 
@@ -73,7 +87,8 @@ namespace SilverPillar.Core
 
                         if (m_Instance == null)
                         {
-                            Debug.LogWarning($"[SingletonComponent] No instance of '{typeof(T).Name}' found in scene.");
+                            Debug.LogWarning(
+                                $"[SingletonComponent] No instance of '{typeof(T).Name}' found in scene.");
                         }
                     }
 
@@ -84,7 +99,7 @@ namespace SilverPillar.Core
 
         public static bool IsInitialized => m_Instance != null;
 
-        // ─── Lifecycle ───────────────────────────────────────────────────────────
+        // ─── Lifecycle ───────────────────────────────────────────────────────
 
         private void Awake()
         {
@@ -92,7 +107,9 @@ namespace SilverPillar.Core
             {
                 if (m_Instance != null && m_Instance != this)
                 {
-                    Debug.LogWarning($"[SingletonComponent] Duplicate instance of '{typeof(T).Name}' detected. Destroying duplicate.");
+                    Debug.LogWarning(
+                        $"[SingletonComponent] Duplicate instance of '{typeof(T).Name}' detected. Destroying duplicate.");
+
                     Destroy(gameObject);
                     return;
                 }
@@ -101,47 +118,111 @@ namespace SilverPillar.Core
                 m_ApplicationIsQuitting = false;
 
 #if UNITY_EDITOR
-                // Subscribe this specific generic instance to the editor cleanup event
                 SingletonEditorWarmup.OnPostExitPlayMode -= ResetStatics;
                 SingletonEditorWarmup.OnPostExitPlayMode += ResetStatics;
 #endif
 
-                if (m_Persistent)
+                if (IsPersistent)
                 {
                     if (transform.parent != null)
                     {
-                        Debug.LogWarning($"[SingletonComponent] '{typeof(T).Name}' is persistent but not root. Detaching.");
+                        Debug.LogWarning(
+                            $"[SingletonComponent] '{typeof(T).Name}' is persistent but not root. Detaching.");
+
                         transform.SetParent(null);
                     }
+
                     DontDestroyOnLoad(gameObject);
                 }
             }
+
+            m_Initialized = true;
+
+            SceneManager.sceneLoaded += HandleSceneLoaded;
+            SceneManager.sceneUnloaded += HandleSceneUnloaded;
 
             OnAwake();
         }
 
         private void OnDestroy()
         {
+            if (!m_Initialized)
+            {
+                return;
+            }
+
+            Shutdown();
+
+#if UNITY_EDITOR
+            SingletonEditorWarmup.OnPostExitPlayMode -= ResetStatics;
+#endif
+
             if (m_Instance == this)
             {
-#if UNITY_EDITOR
-                SingletonEditorWarmup.OnPostExitPlayMode -= ResetStatics;
-#endif
-                OnShutdown();
                 m_Instance = null;
             }
         }
 
         private void OnApplicationQuit()
         {
+            if (!m_Initialized)
+            {
+                return;
+            }
+
             m_ApplicationIsQuitting = true;
+
+            Shutdown();
+        }
+
+        private void Shutdown()
+        {
+            if (m_HasShutdown)
+            {
+                return;
+            }
+
+            m_HasShutdown = true;
+
+            SceneManager.sceneLoaded -= HandleSceneLoaded;
+            SceneManager.sceneUnloaded -= HandleSceneUnloaded;
+
             OnShutdown();
         }
 
-        // ─── Extension Points ────────────────────────────────────────────────────
+        // ─── Scene Lifecycle ─────────────────────────────────────────────────
+
+        private void HandleSceneLoaded(Scene scene, LoadSceneMode loadMode)
+        {
+            OnSceneStart(scene);
+        }
+
+        private void HandleSceneUnloaded(Scene scene)
+        {
+            OnSceneEnd(scene);
+        }
+
+        // ─── Extension Points ────────────────────────────────────────────────
 
         protected abstract void OnAwake();
+
         protected abstract void OnShutdown();
+
+        /// <summary>
+        /// Called after a scene has finished loading.
+        /// Supports both single and additive scene loading.
+        /// </summary>
+        protected virtual void OnSceneStart(Scene scene)
+        {
+        }
+
+        /// <summary>
+        /// Called after a scene has finished unloading.
+        /// The objects belonging to that scene have already been destroyed.
+        /// </summary>
+        protected virtual void OnSceneEnd(Scene scene)
+        {
+        }
 
         /// <summary>
         /// Resets the static references. Called manually or via Editor event.
@@ -152,7 +233,7 @@ namespace SilverPillar.Core
             m_ApplicationIsQuitting = false;
         }
 
-        // ─── Editor Utilities ─────────────────────────────────────────────────────
+        // ─── Editor Utilities ────────────────────────────────────────────────
 
 #if UNITY_EDITOR
         [TitleGroup("Singleton Settings")]

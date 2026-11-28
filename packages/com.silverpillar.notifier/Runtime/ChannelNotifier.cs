@@ -74,25 +74,36 @@ namespace SilverPillar.Notifier
         public static List<ChannelNotifier> RegisteredChannelNotifiers { get; private set; } = new();
         private void Awake()
         {
-            Register(this);
+            Register();
             InitializeLocal();
         }
 
         private void OnDestroy()
         {
-            Unregister(this);
+            Unregister();
         }
 
         #region Static Calls
 
-        private static void Register(ChannelNotifier dataSender)
+        private void Register()
         {
-            RegisteredChannelNotifiers.Add(dataSender);
+            RegisteredChannelNotifiers.Add(this);
+
+            for (int i = 0; i < ChannelListener.AllChannelListenersList.Count; i++)
+            {
+                AddListener(ChannelListener.AllChannelListenersList[i]);
+            }
+
         }
 
-        private static void Unregister(ChannelNotifier dataSender)
+        private void Unregister()
         {
-            RegisteredChannelNotifiers.Remove(dataSender);
+            RegisteredChannelNotifiers.Remove(this);
+
+            for (int i = 0; i < ChannelListener.AllChannelListenersList.Count; i++)
+            {
+                RemoveListener(ChannelListener.AllChannelListenersList[i]);
+            }
         }
 
         public static void LockAllChannelNotifiers()

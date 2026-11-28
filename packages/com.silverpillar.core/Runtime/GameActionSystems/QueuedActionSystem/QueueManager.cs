@@ -20,7 +20,7 @@ namespace SilverPillar.Core
         private Dictionary<Queue, QueueData> m_Queues_To_Data = new();
 
         private List<QueueData> m_Data = new();
-        private bool m_Initialized = false;
+        private bool m_InitializedQueueManager = false;
 
 
         [Title("All Queue Events")]
@@ -36,7 +36,7 @@ namespace SilverPillar.Core
 
         private void Initialize()
         {
-            if (m_Initialized)
+            if (m_InitializedQueueManager)
             {
                 return;
             }
@@ -61,7 +61,7 @@ namespace SilverPillar.Core
                 }
             }
 
-            m_Initialized = true;
+            m_InitializedQueueManager = true;
         }
 
         public void AddQueuedAction(Queue queue, QueuedAction.Data data)
@@ -260,7 +260,7 @@ namespace SilverPillar.Core
         protected override void OnShutdown()
         {
             m_Data?.Clear();
-            m_Initialized = false;
+            m_InitializedQueueManager = false;
         }
 
         private bool TryGetOrCreateQueueData(Queue queue, out QueueData queueData)
@@ -336,7 +336,7 @@ namespace SilverPillar.Core
                 return false;
             }
 
-            if (!m_Initialized)
+            if (!m_InitializedQueueManager)
             {
                 Initialize();
             }

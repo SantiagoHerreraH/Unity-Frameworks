@@ -20,6 +20,7 @@ namespace SilverPillar.EventTools
             OnLateUpdate
         }
 
+        [Title("Call Settings")]
         [SerializeField]
         private WhenToAutoCallEvent m_WhenToAutoCall = WhenToAutoCallEvent.DontAutoCall;
 
@@ -36,6 +37,13 @@ namespace SilverPillar.EventTools
         [SerializeField, ReadOnly]
         private float m_CurrentTime;
 
+        [Title("Call Even If")]
+
+        [SerializeField]
+        private bool m_CallEventEvenIfGameObjectIsDisabled;
+
+
+        [Title("Event")]
         [SerializeField]
         private UnityEvent m_Event;
 
@@ -96,7 +104,10 @@ namespace SilverPillar.EventTools
 
         private void OnDisable()
         {
-            StopEventTimer();
+            if (!m_CallEventEvenIfGameObjectIsDisabled)
+            {
+                StopEventTimer();
+            }
         }
 
         private void OnDestroy()
@@ -126,14 +137,30 @@ namespace SilverPillar.EventTools
                 return;
             }
 
-            m_EventCoroutine = StartCoroutine(ExecuteEventCoroutine());
+            if (m_CallEventEvenIfGameObjectIsDisabled)
+            {
+                m_EventCoroutine = CoroutineController.Run(ExecuteEventCoroutine());
+            }
+            else
+            {
+
+                m_EventCoroutine = StartCoroutine(ExecuteEventCoroutine());
+            }
+
         }
 
         public void StopEventTimer()
         {
             if (m_EventCoroutine != null)
             {
-                StopCoroutine(m_EventCoroutine);
+                if (m_CallEventEvenIfGameObjectIsDisabled)
+                {
+                    CoroutineController.Stop(m_EventCoroutine);
+                }
+                else
+                {
+                    StopCoroutine(m_EventCoroutine);
+                }
                 m_EventCoroutine = null;
             }
 

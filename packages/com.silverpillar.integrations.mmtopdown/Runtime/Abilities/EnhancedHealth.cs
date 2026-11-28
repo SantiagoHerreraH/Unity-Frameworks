@@ -106,6 +106,13 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField]
         private HealthConditions m_CanDamageIf;
 
+        [MMInspectorGroup("Health Change Events", true, 38)]
+        [SerializeField, Tooltip("Input is current health value.")]
+        private UnityEvent<float> m_OnCurrentHealthChange = new();
+
+        [SerializeField, Tooltip("Input is current health divided by maximum health, clamped between 0 and 1.")]
+        private UnityEvent<float> m_OnCurrentHealthChangeUnitPercentage = new();
+
         [MMInspectorGroup("On Damaged Events", true, 36)]
         [SerializeField]
         private UnityEvent<GameObject> m_OnDamaged = new();
@@ -119,6 +126,12 @@ namespace SilverPillar.Integrations.MMTopDown
         private UnityEvent m_OnZeroHealth = new();
 
         private bool m_DeathProcessed;
+
+        private bool m_HealthEventsInitialized;
+        private float m_LastReportedHealth;
+        private float m_LastReportedHealthUnitPercentage;
+
+        private bool m_IsInvokingHealthChangeEvents;
 
         public override void Initialization()
         {
@@ -182,6 +195,108 @@ namespace SilverPillar.Integrations.MMTopDown
                 m_OnNotDamaged?.Invoke(instigator);
             }
         }
+
+        #region Health Change Events
+
+        public override void SetHealth(float newValue)
+        {
+            // Prevent lethal damage from temporarily reporting
+            // negative health before the base class calls Kill().
+            base.SetHealth(Mathf.Max(0f, newValue));
+
+            RefreshHealthChangeEvents();
+        }
+
+        /// <summary>
+        /// Returns current health as a normalized value between 0 and 1.
+        /// Returns zero if maximum health is zero or negative.
+        /// </summary>
+        public float GetHealthUnitPercentage()
+        {
+            if (MaximumHealth <= 0f)
+            {
+                return 0f;
+            }
+
+            return Mathf.Clamp01(CurrentHealth / MaximumHealth);
+        }
+
+        /// <summary>
+        /// Refreshes the health change events.
+        /// Each event is only invoked if its corresponding value
+        /// has changed since its last invocation.
+        /// </summary>
+        public void RefreshHealthChangeEvents()
+        {
+            // Prevent recursive event dispatch if a listener
+            // modifies health from inside a health change event.
+            if (m_IsInvokingHealthChangeEvents)
+            {
+                return;
+            }
+
+            m_IsInvokingHealthChangeEvents = true;
+
+            try
+            {
+                bool forceNotification = !m_HealthEventsInitialized;
+
+                m_HealthEventsInitialized = true;
+
+                while (true)
+                {
+                    float currentHealth = CurrentHealth;
+
+                    bool healthChanged =
+                        forceNotification ||
+                        !m_LastReportedHealth.Equals(currentHealth);
+
+                    if (healthChanged)
+                    {
+                        // Cache before invoking to prevent duplicates.
+                        m_LastReportedHealth = currentHealth;
+
+                        m_OnCurrentHealthChange?.Invoke(currentHealth);
+                    }
+
+                    // Recalculate after invoking the previous event,
+                    // since a listener may have modified either health value.
+                    float healthUnitPercentage =
+                        GetHealthUnitPercentage();
+
+                    bool percentageChanged =
+                        forceNotification ||
+                        !m_LastReportedHealthUnitPercentage.Equals(
+                            healthUnitPercentage);
+
+                    if (percentageChanged)
+                    {
+                        m_LastReportedHealthUnitPercentage =
+                            healthUnitPercentage;
+
+                        m_OnCurrentHealthChangeUnitPercentage?.Invoke(
+                            healthUnitPercentage);
+                    }
+
+                    forceNotification = false;
+
+                    // If a listener modified health, process its latest
+                    // value without recursively invoking this function.
+                    if (m_LastReportedHealth.Equals(CurrentHealth) &&
+                        m_LastReportedHealthUnitPercentage.Equals(
+                            GetHealthUnitPercentage()))
+                    {
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                m_IsInvokingHealthChangeEvents = false;
+            }
+        }
+
+        #endregion
 
         public override void Kill()
         {

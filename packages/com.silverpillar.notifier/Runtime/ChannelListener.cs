@@ -82,6 +82,7 @@ namespace SilverPillar.Notifier
         }
 
 
+        private static List<ChannelListener> m_AllChannelListenersList = new();
         private static HashSet<ChannelListener> m_AllChannelListeners = new();
         private static Dictionary<Channel, HashSet<ChannelListener>> m_Channel_To_ChannelListeners = new();
         private static bool m_Initialized = false;
@@ -92,6 +93,15 @@ namespace SilverPillar.Notifier
             {
                 InitializeIfNeeded();
                 return m_AllChannelListeners;
+            }
+        }
+
+        public static List<ChannelListener> AllChannelListenersList
+        {
+            get
+            {
+                InitializeIfNeeded();
+                return m_AllChannelListenersList;
             }
         }
 
@@ -118,53 +128,63 @@ namespace SilverPillar.Notifier
         private static void Register(ChannelListener listener)
         {
             InitializeIfNeeded();
-            m_AllChannelListeners.Add(listener);
 
-            if (listener.m_ListenOnAllChannels)
+            if (m_AllChannelListeners.Add(listener))
             {
-                foreach (var pair in m_Channel_To_ChannelListeners)
-                {
-                    pair.Value.Add(listener);
-                }
-            }
-            else
-            {
-                foreach (var channel in listener.m_ChannelsToListenTo)
-                {
-                    m_Channel_To_ChannelListeners[channel].Add(listener);
-                }
-            }
+                m_AllChannelListenersList.Add(listener);
 
-            foreach (ChannelNotifier item in ChannelNotifier.RegisteredChannelNotifiers)
-            {
-                item.AddListener(listener);
+                if (listener.m_ListenOnAllChannels)
+                {
+                    foreach (var pair in m_Channel_To_ChannelListeners)
+                    {
+                        pair.Value.Add(listener);
+                    }
+                }
+                else
+                {
+                    foreach (var channel in listener.m_ChannelsToListenTo)
+                    {
+                        m_Channel_To_ChannelListeners[channel].Add(listener);
+                    }
+                }
+
+                foreach (ChannelNotifier item in ChannelNotifier.RegisteredChannelNotifiers)
+                {
+                    item.AddListener(listener);
+                }
             }
         }
 
         private static void Unregister(ChannelListener listener)
         {
             InitializeIfNeeded();
-            m_AllChannelListeners.Remove(listener);
 
-            if (listener.m_ListenOnAllChannels)
+            if (m_AllChannelListeners.Remove(listener))
             {
-                foreach (var pair in m_Channel_To_ChannelListeners)
+
+                m_AllChannelListenersList.Remove(listener);
+
+                if (listener.m_ListenOnAllChannels)
                 {
-                    pair.Value.Remove(listener);
+                    foreach (var pair in m_Channel_To_ChannelListeners)
+                    {
+                        pair.Value.Remove(listener);
+                    }
+                }
+                else
+                {
+                    foreach (var channel in listener.m_ChannelsToListenTo)
+                    {
+                        m_Channel_To_ChannelListeners[channel].Remove(listener);
+                    }
+                }
+
+                foreach (ChannelNotifier item in ChannelNotifier.RegisteredChannelNotifiers)
+                {
+                    item.RemoveListener(listener);
                 }
             }
-            else
-            {
-                foreach (var channel in listener.m_ChannelsToListenTo)
-                {
-                    m_Channel_To_ChannelListeners[channel].Remove(listener);
-                }
-            }
-
-            foreach (ChannelNotifier item in ChannelNotifier.RegisteredChannelNotifiers)
-            {
-                item.RemoveListener(listener);
-            }
+            
         }
 
         private void Awake()
