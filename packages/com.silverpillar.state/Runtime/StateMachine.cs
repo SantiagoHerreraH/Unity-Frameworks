@@ -80,12 +80,36 @@ namespace SilverPillar.State
         {
             if (m_StateOnEnable != null)
             {
+                SetCurrentState(null, null);
                 ForceChangeState(m_StateOnEnable);
             }
             else if (m_AllowNullState)
             {
-                NullCurrentState();
+                FinishNullState();
             }
+            else
+            {
+                m_CurrentState?.StartAction();
+            }
+        }
+
+        private void OnDisable()
+        {
+            // End the current state, including any active transition state.
+            m_CurrentState?.EndAction();
+
+            // Cancel any ongoing transition.
+            m_IsTransitioning = false;
+            m_TransitionPhase = TransitionPhase.None;
+            m_TransitionSourceState = null;
+
+            // Clear pending state.
+            m_PendingStateTag = null;
+            m_PendingState = null;
+            m_PendingNullState = false;
+
+            // Clear queued state.
+            ClearQueuedState();
         }
 
         private void Update()

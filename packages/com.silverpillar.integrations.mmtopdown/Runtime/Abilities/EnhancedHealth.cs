@@ -125,7 +125,6 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField]
         private UnityEvent m_OnZeroHealth = new();
 
-        private bool m_DeathProcessed;
 
         private bool m_HealthEventsInitialized;
         private float m_LastReportedHealth;
@@ -146,14 +145,13 @@ namespace SilverPillar.Integrations.MMTopDown
 
         public override void InitializeCurrentHealth()
         {
-            m_DeathProcessed = false;
 
             base.InitializeCurrentHealth();
         }
 
         public virtual bool CanTakeDamageFrom(GameObject instigator)
         {
-            if (m_DeathProcessed || !CanTakeDamageThisFrame())
+            if (!CanTakeDamageThisFrame())
             {
                 return false;
             }
@@ -302,14 +300,10 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             // Preserve the original immunity behaviour and
             // prevent death from being processed multiple times.
-            if (ImmuneToDamage || m_DeathProcessed)
+            if (ImmuneToDamage)
             {
                 return;
             }
-
-            // Set before calling the base function to prevent
-            // recursive Kill calls originating from death events.
-            m_DeathProcessed = true;
 
             base.Kill();
         }
