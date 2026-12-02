@@ -8,9 +8,20 @@ namespace SilverPillar.Integrations.MMTopDown
 {
     public class EnhancedDamageOnTouch : DamageOnTouch
     {
+
+        [MMInspectorGroup("Enhanced Features", true, 5)]
+
         [Header("Knockback Settings")]
+        [SerializeField]
+        private bool m_ApplyKnockbackToDamageableEvenIfDidntTakeAnyDamage;
+        [SerializeField]
+        private bool m_ApplyKnockbackToNonDamageableAsWell;
+
         public ForceApplier ForceApplier;
+
+        private GameObject _colliderGameObject;
         private Rigidbody _colliderRigidbody;
+        private Rigidbody2D _colliderRigidbody2D;
 
         [Header("Debug")]
         [SerializeField]
@@ -20,38 +31,29 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField]
         private Color m_PrintColor = Color.coral;
 
-        private HashSet<GameObject> m_ImmuneGameObjects = new();
+        private readonly HashSet<GameObject> m_ImmuneGameObjects = new();
 
         public void AddImmune(GameObject gameObj)
         {
-            m_ImmuneGameObjects ??= new();
-
             m_ImmuneGameObjects.Add(gameObj);
         }
 
         public void RemoveImmune(GameObject gameObj)
         {
-
-            m_ImmuneGameObjects ??= new();
-
             m_ImmuneGameObjects.Remove(gameObj);
         }
 
         public void ClearImmune()
         {
-            m_ImmuneGameObjects ??= new();
-
             m_ImmuneGameObjects.Clear();
-
         }
 
         /// <summary>
-		/// When colliding, we apply the appropriate damage
-		/// </summary>
-		/// <param name="collider"></param>
-		protected override void Colliding(GameObject collider)
+        /// When colliding, we apply the appropriate damage.
+        /// </summary>
+        protected override void Colliding(GameObject collider)
         {
-            if (m_ImmuneGameObjects != null && m_ImmuneGameObjects.Contains(collider.gameObject))
+            if (m_ImmuneGameObjects.Contains(collider))
             {
                 return;
             }
@@ -61,13 +63,13 @@ namespace SilverPillar.Integrations.MMTopDown
                 return;
             }
 
-            // cache reset 
-            ForceApplier.SetGameObject(collider.gameObject);
+            // Reset collision cache.
+            _colliderGameObject = collider;
             _colliderTopDownController = null;
-            _colliderHealth = collider.gameObject.MMGetComponentNoAlloc<Health>();
-            _colliderRigidbody = collider.gameObject.MMGetComponentNoAlloc<Rigidbody>();
+            _colliderRigidbody = null;
+            _colliderRigidbody2D = null;
+            _colliderHealth = collider.MMGetComponentNoAlloc<Health>();
 
-            // if what we're colliding with is damageable
             if (_colliderHealth != null)
             {
                 if (_colliderHealth.CurrentHealth > 0)
@@ -75,13 +77,22 @@ namespace SilverPillar.Integrations.MMTopDown
                     OnCollideWithDamageable(_colliderHealth);
                 }
             }
-            else // if what we're colliding with can't be damaged
+            else
             {
+                if (m_ApplyKnockbackToNonDamageableAsWell)
+                {
+                    ApplyKnockback(0f, TypedDamages);
+                }
+
                 OnCollideWithNonDamageable();
-                HitNonDamageableEvent?.Invoke(collider); 
+
+                HitNonDamageableEvent?.Invoke(collider);
+
                 if (m_PrintOnHitNonDamageable)
                 {
-                    Debug.Log($"{nameof(EnhancedDamageOnTouch)} hit {collider.gameObject}: NON DAMAGEABLE".Color(m_PrintColor));
+                    Debug.Log(
+                        $"{nameof(EnhancedDamageOnTouch)} hit {collider}: NON DAMAGEABLE"
+                        .Color(m_PrintColor));
                 }
             }
 
@@ -91,32 +102,29 @@ namespace SilverPillar.Integrations.MMTopDown
         }
 
         /// <summary>
-		/// Describes what happens when colliding with a damageable object
-		/// </summary>
-		/// <param name="health">Health.</param>
-		protected override void OnCollideWithDamageable(Health health)
+        /// Describes what happens when colliding with a damageable object.
+        /// </summary>
+        protected override void OnCollideWithDamageable(Health health)
         {
             _collidingHealth = health;
 
             if (health.CanTakeDamageThisFrame())
             {
-                // if what we're colliding with is a TopDownController, we apply a knockback force
-                _colliderTopDownController = health.gameObject.MMGetComponentNoAlloc<TopDownController>();
-                if (_colliderTopDownController == null)
-                {
-                    _colliderTopDownController = health.gameObject.GetComponentInParent<TopDownController>();
-                }
+                CacheColliderTopDownController();
 
-                HitDamageableFeedback?.PlayFeedbacks(this.transform.position);
-                HitDamageableEvent?.Invoke(_colliderHealth);
+                HitDamageableFeedback?.PlayFeedbacks(transform.position);
+                HitDamageableEvent?.Invoke(health);
+
                 if (m_PrintOnHitDamageable)
                 {
-                    Debug.Log($"{nameof(EnhancedDamageOnTouch)} hit {health.gameObject}: DAMAGEABLE".Color(m_PrintColor));
+                    Debug.Log(
+                        $"{nameof(EnhancedDamageOnTouch)} hit {health.gameObject}: DAMAGEABLE"
+                        .Color(m_PrintColor));
                 }
 
-                // we apply the damage to the thing we've collided with
-                float randomDamage =
-                    UnityEngine.Random.Range(MinDamageCaused, Mathf.Max(MaxDamageCaused, MinDamageCaused));
+                float randomDamage = Random.Range(
+                    MinDamageCaused,
+                    Mathf.Max(MaxDamageCaused, MinDamageCaused));
 
                 ApplyKnockback(randomDamage, TypedDamages);
 
@@ -124,108 +132,310 @@ namespace SilverPillar.Integrations.MMTopDown
 
                 if (RepeatDamageOverTime)
                 {
-                    _colliderHealth.DamageOverTime(randomDamage, gameObject, InvincibilityDuration,
-                        InvincibilityDuration, _damageDirection, TypedDamages, AmountOfRepeats, DurationBetweenRepeats,
-                        DamageOverTimeInterruptible, RepeatedDamageType);
+                    health.DamageOverTime(
+                        randomDamage,
+                        gameObject,
+                        InvincibilityDuration,
+                        InvincibilityDuration,
+                        _damageDirection,
+                        TypedDamages,
+                        AmountOfRepeats,
+                        DurationBetweenRepeats,
+                        DamageOverTimeInterruptible,
+                        RepeatedDamageType);
                 }
                 else
                 {
-                    _colliderHealth.Damage(randomDamage, gameObject, InvincibilityDuration, InvincibilityDuration,
-                        _damageDirection, TypedDamages);
+                    health.Damage(
+                        randomDamage,
+                        gameObject,
+                        InvincibilityDuration,
+                        InvincibilityDuration,
+                        _damageDirection,
+                        TypedDamages);
                 }
             }
-
-            // we apply self damage
-            if (DamageTakenEveryTime + DamageTakenDamageable > 0 && !_colliderHealth.PreventTakeSelfDamage)
+            else if (m_ApplyKnockbackToDamageableEvenIfDidntTakeAnyDamage)
             {
-                SelfDamage(DamageTakenEveryTime + DamageTakenDamageable);
+                // Damage was rejected, but knockback is still allowed.
+                ApplyKnockback(0f, TypedDamages);
+            }
+
+            // Apply self damage.
+            float selfDamage = DamageTakenEveryTime + DamageTakenDamageable;
+
+            if (selfDamage > 0f && !health.PreventTakeSelfDamage)
+            {
+                SelfDamage(selfDamage);
             }
         }
 
         /// <summary>
-		/// Applies knockback if we're in a 3D context
-		/// </summary>
-		protected override void ApplyKnockback3D()
+        /// Determines whether knockback should be applied.
+        /// </summary>
+        protected override bool ShouldApplyKnockback(
+            float damage,
+            List<TypedDamage> typedDamages)
         {
-            Vector3 collidedSpeed = Vector3.zero;
-
-            if (_colliderTopDownController != null)
+            // Reject disabled knockback before performing expensive checks.
+            if (DamageCausedKnockbackType != KnockbackStyles.AddForce
+                || DamageCausedKnockbackForce == Vector3.zero)
             {
-                collidedSpeed = _colliderTopDownController.Speed;
-            }
-            else if (_colliderRigidbody != null)
-            {
-                collidedSpeed = _colliderRigidbody.linearVelocity;
+                return false;
             }
 
-
-            switch (DamageCausedKnockbackDirection)
+            // Non-damageable objects have no Health-specific restrictions.
+            if (_colliderHealth == null)
             {
-                case KnockbackDirections.BasedOnSpeed:
-                    var totalVelocity = collidedSpeed + _velocity;
-                    _knockbackForce = _knockbackForce * totalVelocity.magnitude;
-                    break;
-                case KnockbackDirections.BasedOnOwnerPosition:
-                    if (Owner == null)
-                    {
-                        Owner = gameObject;
-                    }
-                    _relativePosition = (_colliderHealth.transform.position - Owner.transform.position).normalized;
-                    _knockbackForce = Quaternion.LookRotation(_relativePosition) * _knockbackForce;
-                    break;
-                case KnockbackDirections.BasedOnDirection:
-                    var direction = transform.position - _positionLastFrame;
-                    _knockbackForce = direction.normalized * _knockbackForce.magnitude;
-                    break;
-                case KnockbackDirections.BasedOnScriptDirection:
-                    _knockbackForce = _knockbackScriptDirection.normalized * _knockbackForce.magnitude;
-                    break;
+                return m_ApplyKnockbackToNonDamageableAsWell;
             }
-        }
 
-        /// <summary>
-		/// Determines whether or not knockback should be applied
-		/// </summary>
-		/// <returns></returns>
-		protected override bool ShouldApplyKnockback(float damage, List<TypedDamage> typedDamages)
-        {
-            if (_colliderHealth.ImmuneToKnockbackIfZeroDamage)
+            if (!m_ApplyKnockbackToDamageableEvenIfDidntTakeAnyDamage)
             {
-                if (_colliderHealth.ComputeDamageOutput(damage, typedDamages, false) == 0)
+                if (_colliderHealth.Invulnerable)
+                {
+                    return false;
+                }
+
+                if (_colliderHealth.ImmuneToKnockbackIfZeroDamage
+                    && _colliderHealth.ComputeDamageOutput(
+                        damage, typedDamages, false) == 0f)
                 {
                     return false;
                 }
             }
 
-            return (DamageCausedKnockbackForce != Vector3.zero)
-                   && !_colliderHealth.Invulnerable
-                   && _colliderHealth.CanGetKnockback(typedDamages);
+            // Explicit knockback immunity is always respected.
+            return _colliderHealth.CanGetKnockback(typedDamages);
         }
 
         /// <summary>
-		/// Applies knockback if needed
-		/// </summary>
-		protected override void ApplyKnockback(float damage, List<TypedDamage> typedDamages)
+        /// Applies knockback to damageable or non-damageable objects.
+        /// </summary>
+        protected override void ApplyKnockback(
+            float damage,
+            List<TypedDamage> typedDamages)
         {
-            if (ShouldApplyKnockback(damage, typedDamages))
+            if (!ShouldApplyKnockback(damage, typedDamages))
             {
-                _knockbackForce = DamageCausedKnockbackForce * _colliderHealth.KnockbackForceMultiplier;
-                _knockbackForce = _colliderHealth.ComputeKnockbackForce(_knockbackForce, typedDamages);
+                return;
+            }
 
-                if (_twoD) // if we're in 2D
-                {
-                    ApplyKnockback2D();
-                }
-                else // if we're in 3D
-                {
-                    ApplyKnockback3D();
-                }
+            _knockbackForce = DamageCausedKnockbackForce;
 
-                if (DamageCausedKnockbackType == KnockbackStyles.AddForce)
+            // Only damageable objects have Health-specific modifiers.
+            if (_colliderHealth != null)
+            {
+                _knockbackForce *= _colliderHealth.KnockbackForceMultiplier;
+
+                _knockbackForce = _colliderHealth.ComputeKnockbackForce(
+                    _knockbackForce,
+                    typedDamages);
+            }
+
+            if (_knockbackForce == Vector3.zero)
+            {
+                return;
+            }
+
+            if (_twoD)
+            {
+                ApplyKnockback2D();
+            }
+            else
+            {
+                ApplyKnockback3D();
+            }
+
+            if (_knockbackForce == Vector3.zero)
+            {
+                return;
+            }
+
+            ForceApplier.SetGameObject(_colliderGameObject);
+            ForceApplier.ApplyForce(_knockbackForce);
+        }
+
+        /// <summary>
+        /// Applies knockback direction in a 3D context.
+        /// </summary>
+        protected override void ApplyKnockback3D()
+        {
+            switch (DamageCausedKnockbackDirection)
+            {
+                case KnockbackDirections.BasedOnSpeed:
+                    {
+                        Vector3 totalVelocity = GetColliderSpeed() + _velocity;
+
+                        _knockbackForce *= totalVelocity.magnitude;
+                        break;
+                    }
+
+                case KnockbackDirections.BasedOnOwnerPosition:
+                    {
+                        if (Owner == null)
+                        {
+                            Owner = gameObject;
+                        }
+
+                        _relativePosition = (
+                            _colliderGameObject.transform.position
+                            - Owner.transform.position).normalized;
+
+                        if (_relativePosition != Vector3.zero)
+                        {
+                            _knockbackForce =
+                                Quaternion.LookRotation(_relativePosition)
+                                * _knockbackForce;
+                        }
+
+                        break;
+                    }
+
+                case KnockbackDirections.BasedOnDirection:
+                    {
+                        Vector3 direction =
+                            transform.position - _positionLastFrame;
+
+                        _knockbackForce =
+                            direction.normalized * _knockbackForce.magnitude;
+
+                        break;
+                    }
+
+                case KnockbackDirections.BasedOnScriptDirection:
+                    {
+                        _knockbackForce =
+                            _knockbackScriptDirection.normalized
+                            * _knockbackForce.magnitude;
+
+                        break;
+                    }
+            }
+        }
+
+        /// <summary>
+        /// Applies knockback direction in a 2D context without requiring
+        /// the target to have a TopDownController.
+        /// </summary>
+        protected override void ApplyKnockback2D()
+        {
+            switch (DamageCausedKnockbackDirection)
+            {
+                case KnockbackDirections.BasedOnSpeed:
+                    {
+                        Vector3 totalVelocity = GetColliderSpeed() + _velocity;
+
+                        _knockbackForce = Vector3.RotateTowards(
+                            _knockbackForce,
+                            totalVelocity.normalized,
+                            10f,
+                            0f);
+
+                        break;
+                    }
+
+                case KnockbackDirections.BasedOnOwnerPosition:
+                    {
+                        if (Owner == null)
+                        {
+                            Owner = gameObject;
+                        }
+
+                        Vector3 targetPosition =
+                            _colliderTopDownController != null
+                                ? _colliderTopDownController.transform.position
+                                : _colliderGameObject.transform.position;
+
+                        _relativePosition =
+                            targetPosition - Owner.transform.position;
+
+                        _knockbackForce = Vector3.RotateTowards(
+                            _knockbackForce,
+                            _relativePosition.normalized,
+                            10f,
+                            0f);
+
+                        break;
+                    }
+
+                case KnockbackDirections.BasedOnDirection:
+                    {
+                        Vector3 direction =
+                            transform.position - _positionLastFrame;
+
+                        _knockbackForce =
+                            direction.normalized * _knockbackForce.magnitude;
+
+                        break;
+                    }
+
+                case KnockbackDirections.BasedOnScriptDirection:
+                    {
+                        _knockbackForce =
+                            _knockbackScriptDirection.normalized
+                            * _knockbackForce.magnitude;
+
+                        break;
+                    }
+            }
+        }
+
+        /// <summary>
+        /// Resolves the collided object's TopDownController.
+        /// </summary>
+        private void CacheColliderTopDownController()
+        {
+            if (_colliderTopDownController != null)
+            {
+                return;
+            }
+
+            _colliderTopDownController =
+                _colliderGameObject.MMGetComponentNoAlloc<TopDownController>();
+
+            if (_colliderTopDownController == null)
+            {
+                _colliderTopDownController =
+                    _colliderGameObject.GetComponentInParent<TopDownController>();
+            }
+        }
+
+        /// <summary>
+        /// Resolves the collided object's velocity.
+        /// Components are retrieved only when required.
+        /// </summary>
+        private Vector3 GetColliderSpeed()
+        {
+            CacheColliderTopDownController();
+
+            if (_colliderTopDownController != null)
+            {
+                return _colliderTopDownController.Speed;
+            }
+
+            if (_twoD)
+            {
+                _colliderRigidbody2D =
+                    _colliderGameObject.MMGetComponentNoAlloc<Rigidbody2D>();
+
+                if (_colliderRigidbody2D != null)
                 {
-                    ForceApplier.ApplyForce(_knockbackForce);
+                    return _colliderRigidbody2D.linearVelocity;
                 }
             }
+            else
+            {
+                _colliderRigidbody =
+                    _colliderGameObject.MMGetComponentNoAlloc<Rigidbody>();
+
+                if (_colliderRigidbody != null)
+                {
+                    return _colliderRigidbody.linearVelocity;
+                }
+            }
+
+            return Vector3.zero;
         }
     }
 }

@@ -73,20 +73,26 @@ namespace SilverPillar.Integrations.MMTopDown
         private float m_ThrowRecoilMultiplier = 1f;
         public float ThrowRecoilMultiplier { get { return m_ThrowRecoilMultiplier; } }
 
-        [Header("Resist and Escape")]
+        [Header("Resist")]
 
         [SerializeField]
-        private bool m_CanResistAndEscape;
+        private bool m_CanResist;
 
-        [SerializeField, Min(0), MMCondition(nameof(m_CanResistAndEscape), true), 
-            Tooltip("This variable reduces the character grab component grip strength by a certain amount per second. When the grip strength is zero or less, it releases itself.")]
-        private float m_ResistAmountPerSecond;
+        [SerializeField, MMCondition(nameof(m_CanResist), true)]
+        private bool m_AutoCallResistEachSecondWhenGrabbed = true;
 
-        [SerializeField, MMCondition(nameof(m_CanResistAndEscape), true)]
+        [SerializeField, Min(0), MMCondition(nameof(m_CanResist), true), 
+            Tooltip("This variable reduces the character grab component grip strength. When the grip strength is zero or less, it releases itself.")]
+        private float m_ResistAmount = 1f;
+
+
+        [Header("Escape")]
+        [MMInformation("Even if can't resist, will be able to escape if grabbing object's grip strength becomes zero or less by outside factors.", MMInformationAttribute.InformationType.Info, false)]
+        [SerializeField]
         private float m_EscapeForceMultiplier = 1f;
         public float EscapeForceMultiplier { get { return m_EscapeForceMultiplier; } }
 
-        [SerializeField, MMCondition(nameof(m_CanResistAndEscape), true)]
+        [SerializeField]
         private float m_EscapeRecoilMultiplier = 1f;
         public float EscapeRecoilMultiplier { get { return m_EscapeRecoilMultiplier; } }
 
@@ -150,10 +156,37 @@ namespace SilverPillar.Integrations.MMTopDown
             }
         }
 
+        public void Escape()
+        {
+            if (m_Carrier == null)
+            {
+                return;
+            }
+
+            EscapeImplementation(false);
+            StopResisting();
+        }
+
+        public void Resist()
+        {
+            if (m_Carrier != null && m_Carrier.CurrentGripStrength > 0)
+            {
+                CharacterGrabCarryAndThrow carrier = m_Carrier; // since events might change m_Carrier
+                carrier.ResistGripStrength(m_ResistAmount);
+                m_OnResisting?.Invoke(carrier.gameObject);
+
+                if (m_Carrier == carrier && carrier.CurrentGripStrength <= 0)
+                {
+                    Escape();
+                }
+
+            }
+        }
+
         /// <summary>
         /// Grabs and stores components.
         /// </summary>
-        protected virtual void Initialization()
+        private void Initialization()
         {
             m_Rigidbody = GetComponent<Rigidbody>();
             TryGetComponent(out m_TopDownController);
@@ -167,7 +200,7 @@ namespace SilverPillar.Integrations.MMTopDown
         /// Triggered when this object starts being carried.
         /// Attaches it to the grabber and sets its state.
         /// </summary>
-        public virtual bool Grab(CharacterGrabCarryAndThrow carrier)
+        internal bool Grab(CharacterGrabCarryAndThrow carrier)
         {
             if (carrier == null || !isActiveAndEnabled ||
                 m_MinimumGripStrengthToBeCarried > carrier.CurrentGripStrength)
@@ -191,15 +224,7 @@ namespace SilverPillar.Integrations.MMTopDown
 
                 CharacterGrabCarryAndThrow previousCarrier = m_Carrier;
                 StopResisting();
-                previousCarrier.OnCarriedObjectStolen(this);
-                // A listener may have changed ownership during the notification.
-                if (m_Carrier != previousCarrier)
-                {
-                    return false;
-                }
-                previousCarrier.RecoverGripStrength();
-                // Keep the original physics/layer snapshots; do not restore them
-                // during an ownership transfer.
+                previousCarrier.NotifyCarriedObjectStolen(this);
             }
             else
             {
@@ -256,13 +281,13 @@ namespace SilverPillar.Integrations.MMTopDown
 
             m_Carried = true;
 
-            if (m_CanResistAndEscape)
+            if (m_CanResist && m_AutoCallResistEachSecondWhenGrabbed)
             {
                 if (m_ResistCoroutine != null)
                 {
                     StopCoroutine(m_ResistCoroutine);
                 }
-                m_ResistCoroutine = StartCoroutine(Resist());
+                m_ResistCoroutine = StartCoroutine(ResistRoutine());
             }
 
             m_OnGrabbed?.Invoke(carrier.gameObject);
@@ -288,7 +313,7 @@ namespace SilverPillar.Integrations.MMTopDown
         /// Negative values reverse the X direction.
         /// </param>
         /// <param name="forceMagnitude">Multiplier applied to the throw force.</param>
-        public virtual void Release()
+        internal void NotifyReleaseOnThrown()
         {
             if (!m_Carried)
             {
@@ -331,16 +356,6 @@ namespace SilverPillar.Integrations.MMTopDown
             m_Carrier = null;
             releasedBy?.RecoverGripStrength();
             m_OnRelease?.Invoke(releasedBy != null ? releasedBy.gameObject : null);
-        }
-
-        public void Escape()
-        {
-            if (m_Carrier == null)
-            {
-                return;
-            }
-
-            EscapeImplementation(false);
         }
 
         private void EscapeImmediately()
@@ -412,7 +427,7 @@ namespace SilverPillar.Integrations.MMTopDown
 
             m_OnEscaped?.Invoke(m_Carrier.gameObject);
 
-            m_Carrier.Escape();
+            m_Carrier.NotifyEscape();
             m_Carrier = null;
         }
 
@@ -446,19 +461,18 @@ namespace SilverPillar.Integrations.MMTopDown
             }
         }
 
-        protected virtual IEnumerator Resist()
+        protected virtual IEnumerator ResistRoutine()
         {
             while (m_Carrier != null && m_Carrier.CurrentGripStrength > 0)
             {
                 yield return m_ResistWaitForSeconds;
 
                 CharacterGrabCarryAndThrow carrier = m_Carrier;
-                if (carrier == null) break;
-                carrier.ResistGripStrength(m_ResistAmountPerSecond);
+                if (carrier == null || m_Carrier.CurrentGripStrength <= 0) break;
+                carrier.ResistGripStrength(m_ResistAmount);
                 if (m_Carrier == carrier) m_OnResisting?.Invoke(carrier.gameObject);
             }
 
-            Escape();
             m_ResistCoroutine = null;
         }
     }

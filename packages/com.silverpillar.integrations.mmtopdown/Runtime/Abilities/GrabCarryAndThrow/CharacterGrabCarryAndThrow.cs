@@ -71,6 +71,8 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField, Min(0f)]
         [Tooltip("Minimum time in seconds between grab attempts. Zero disables the cooldown.")]
         private float m_MinTimeBetweenGrabs = 0f;
+        [SerializeField]
+        private UnityEvent<float> m_OnChangeGripStrength;
 
         private double m_LastGrabAttemptTime;
         private bool m_HasAttemptedGrab;
@@ -80,11 +82,26 @@ namespace SilverPillar.Integrations.MMTopDown
         public void ResistGripStrength(float byHowMuch)
         {
             CurrentGripStrength -= byHowMuch;
-            if (m_CarriedObject != null) m_OnGrabbedObjectResisting?.Invoke(m_CarriedObject.gameObject);
+            m_OnChangeGripStrength?.Invoke(CurrentGripStrength);
+            var carriedObject = m_CarriedObject;
+            if (carriedObject != null) m_OnGrabbedObjectResisting?.Invoke(carriedObject.gameObject);
+
+            if (CurrentGripStrength <= 0)
+            {
+                RecoverGripStrength();
+
+                if (carriedObject != null)
+                {
+                    carriedObject.Escape();
+                }
+            }
+            
+
         }
         public void RecoverGripStrength()
         {
             CurrentGripStrength = m_MaxGripStrength;
+            m_OnChangeGripStrength?.Invoke(CurrentGripStrength);
         }
 
         [Header("Carry")]
@@ -403,7 +420,7 @@ namespace SilverPillar.Integrations.MMTopDown
             GrabAttempt();
         }
 
-        protected virtual void GrabAttempt()
+        protected void GrabAttempt()
         {
             // Record the attempt, regardless of its outcome.
             m_LastGrabAttemptTime = Time.timeAsDouble;
@@ -435,7 +452,7 @@ namespace SilverPillar.Integrations.MMTopDown
         /// <summary>
         /// Sets the ability in carrying mode
         /// </summary>
-        protected virtual void Grab()
+        protected void Grab()
         {
             if (!AbilityAuthorized)
             {
@@ -468,7 +485,7 @@ namespace SilverPillar.Integrations.MMTopDown
         }
 
         /// <summary>Called by the object when another character takes ownership.</summary>
-        public void OnCarriedObjectStolen(GrabCarryAndThrowObject stolenObject)
+        internal void NotifyCarriedObjectStolen(GrabCarryAndThrowObject stolenObject)
         {
             if (stolenObject == null || m_CarriedObject != stolenObject) return;
 
@@ -529,7 +546,7 @@ namespace SilverPillar.Integrations.MMTopDown
         /// <summary>
         /// Throws the carried object
         /// </summary>
-        public virtual void TryThrow()
+        public void TryThrow()
         {
             if (!m_Carrying && !m_AllowThrowEvenIfNotCarryingAnything)
             {
@@ -557,7 +574,7 @@ namespace SilverPillar.Integrations.MMTopDown
             Vector3 direction = VectorTools.ApplyConstraint(m_CarriedObject.transform.position - m_ThrowReferenceTransform.position, m_ConstraintThrowVector);
 
             GrabCarryAndThrowObject thrownObject = m_CarriedObject;
-            thrownObject.Release();
+            thrownObject.NotifyReleaseOnThrown();
             m_ThrowForceApplier.ApplyForce(direction.normalized * m_ThrowForce * thrownObject.ThrowForceMultiplier);
 
             // apply recoil
@@ -580,7 +597,7 @@ namespace SilverPillar.Integrations.MMTopDown
             m_Throwing = true;
         }
 
-        public void Escape()
+        internal void NotifyEscape()
         {
             if (m_CarriedObject == null)
             {
@@ -613,7 +630,7 @@ namespace SilverPillar.Integrations.MMTopDown
         /// <summary>
         /// Stops all feedbacks
         /// </summary>
-        protected virtual void StopFeedbacks()
+        protected void StopFeedbacks()
         {
             if (_startFeedbackIsPlaying)
             {
@@ -625,7 +642,7 @@ namespace SilverPillar.Integrations.MMTopDown
         /// <summary>
         /// On late update we reset our states
         /// </summary>
-        protected virtual void LateUpdate()
+        protected void LateUpdate()
         {
             m_Grabbing = false;
             m_Throwing = false;

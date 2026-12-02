@@ -25,7 +25,7 @@ namespace SilverPillar.Core
         }
 
         [Flags]
-        private enum WhenToDeRegister
+        private enum WhenToUnregister
         {
             None = 0,
             OnTriggerExit = 1 << 0,
@@ -43,11 +43,17 @@ namespace SilverPillar.Core
         {
             DontActAutomatically,
             OnRegister,
-            OnDeregister
+            OnUnregister
+        }
+
+        private enum ProtocolOnTryToRegisterNewAndNoSpaceLeft
+        {
+            DontRegisterNew,
+            UnregisterOldestAndRegisterNew
         }
 
 
-        [Header("Registration")]
+        [Header("Registration Conditions")]
 
         [SerializeField]
         private LayerMask m_CollisionLayerMask;
@@ -55,17 +61,31 @@ namespace SilverPillar.Core
         [OdinSerialize, ShowInInspector]
         private ICachedCondition m_ConditionToRegister;
 
-        [SerializeField, Min(0), Tooltip("Zero means infinite")]
-        private int m_MaxGameObjectsToRegister = 1;
 
+        [Header("Registration Triggers")]
         [SerializeField]
         private WhenToRegister m_WhenToRegister = WhenToRegister.All;
 
         [SerializeField]
-        private WhenToDeRegister m_WhenToDeRegister = WhenToDeRegister.All;
+        private WhenToUnregister m_WhenToUnregister = WhenToUnregister.All;
 
+
+        [Header("Registration Limits")]
+
+        [SerializeField, Min(0), Tooltip("Zero means infinite")]
+        private int m_MaxGameObjectsToRegister = 1;
+
+        [SerializeField, ShowIf("@m_MaxGameObjectsToRegister > 0")]
+        private ProtocolOnTryToRegisterNewAndNoSpaceLeft
+            m_ProtocolOnTryToRegisterNewAndNoSpaceLeft;
+
+        [Header("Side Cases")]
+
+        [SerializeField]
+        private bool m_KeepObjectsRegisteredIfRegisteredObjectsDeactivated;
 
         [Title("Action")]
+
         [SerializeField]
         private WhenToActOnRegistered m_WhenToActOnRegistered;
 
@@ -73,7 +93,10 @@ namespace SilverPillar.Core
         private UnityEvent<GameObject> m_ActOnRegistered;
 
 
-        private readonly List<GameObject> m_RegisteredGameObjects = new();
+        [Title("Debug")]
+
+        [ReadOnly, SerializeField]
+        private List<GameObject> m_RegisteredGameObjects = new();
 
 
         public IReadOnlyList<GameObject> RegisteredGameObjects
@@ -86,7 +109,6 @@ namespace SilverPillar.Core
             get { return m_RegisteredGameObjects.Count; }
         }
 
-
         public bool RegisterGameObject(GameObject gameObject)
         {
             if (gameObject == null)
@@ -94,12 +116,32 @@ namespace SilverPillar.Core
                 return false;
             }
 
-            if (m_RegisteredGameObjects.Contains(gameObject) || (m_RegisteredGameObjects.Count >= m_MaxGameObjectsToRegister && m_MaxGameObjectsToRegister > 0))
+            if (!m_KeepObjectsRegisteredIfRegisteredObjectsDeactivated)
+            {
+                if (!gameObject.activeInHierarchy)
+                {
+                    return false;
+                }
+
+                UnregisterDeactivatedGameObjects();
+            }
+
+            bool isFull = m_MaxGameObjectsToRegister > 0
+                && m_RegisteredGameObjects.Count >= m_MaxGameObjectsToRegister;
+
+            if (isFull &&
+                m_ProtocolOnTryToRegisterNewAndNoSpaceLeft ==
+                ProtocolOnTryToRegisterNewAndNoSpaceLeft.DontRegisterNew)
             {
                 return false;
             }
 
-            if (m_ConditionToRegister != null && 
+            if (m_RegisteredGameObjects.Contains(gameObject))
+            {
+                return false;
+            }
+
+            if (m_ConditionToRegister != null &&
                 m_ConditionToRegister.SetGameObject(gameObject) &&
                 !m_ConditionToRegister.IsFulfilled())
             {
@@ -109,6 +151,11 @@ namespace SilverPillar.Core
             if (!m_CollisionLayerMask.Contains(gameObject.layer))
             {
                 return false;
+            }
+
+            if (isFull)
+            {
+                UnregisterGameObjectAt(0);
             }
 
             m_RegisteredGameObjects.Add(gameObject);
@@ -121,24 +168,49 @@ namespace SilverPillar.Core
             return true;
         }
 
-        public bool DeRegisterGameObject(GameObject gameObject)
+        public bool UnregisterGameObject(GameObject gameObject)
         {
             if (gameObject == null)
             {
                 return false;
             }
 
-            if (!m_RegisteredGameObjects.Remove(gameObject))
+            int index = m_RegisteredGameObjects.IndexOf(gameObject);
+
+            if (index < 0)
             {
                 return false;
             }
 
-            if (m_WhenToActOnRegistered == WhenToActOnRegistered.OnDeregister)
-            {
-                ActOnRegistered(gameObject);
-            }
+            UnregisterGameObjectAt(index);
 
             return true;
+        }
+
+        private void UnregisterDeactivatedGameObjects()
+        {
+            for (int i = m_RegisteredGameObjects.Count - 1; i >= 0; i--)
+            {
+                GameObject registeredGameObject = m_RegisteredGameObjects[i];
+
+                if (registeredGameObject == null ||
+                    !registeredGameObject.activeInHierarchy)
+                {
+                    UnregisterGameObjectAt(i);
+                }
+            }
+        }
+
+        private void UnregisterGameObjectAt(int index)
+        {
+            GameObject registeredGameObject = m_RegisteredGameObjects[index];
+
+            m_RegisteredGameObjects.RemoveAt(index);
+
+            if (m_WhenToActOnRegistered == WhenToActOnRegistered.OnUnregister)
+            {
+                ActOnRegistered(registeredGameObject);
+            }
         }
 
         public void ActOnRegistered(GameObject gameObject)
@@ -181,9 +253,9 @@ namespace SilverPillar.Core
             return (m_WhenToRegister & registrationType) != 0;
         }
 
-        private bool ShouldDeRegister(WhenToDeRegister deRegistrationType)
+        private bool ShouldUnregister(WhenToUnregister deRegistrationType)
         {
-            return (m_WhenToDeRegister & deRegistrationType) != 0;
+            return (m_WhenToUnregister & deRegistrationType) != 0;
         }
 
 
@@ -230,42 +302,42 @@ namespace SilverPillar.Core
 
         private void OnCollisionExit(Collision collision)
         {
-            if (!ShouldDeRegister(WhenToDeRegister.OnCollisionExit))
+            if (!ShouldUnregister(WhenToUnregister.OnCollisionExit))
             {
                 return;
             }
 
-            DeRegisterGameObject(collision.gameObject);
+            UnregisterGameObject(collision.gameObject);
         }
 
         private void OnCollisionExit2D(Collision2D collision)
         {
-            if (!ShouldDeRegister(WhenToDeRegister.OnCollisionExit2D))
+            if (!ShouldUnregister(WhenToUnregister.OnCollisionExit2D))
             {
                 return;
             }
 
-            DeRegisterGameObject(collision.gameObject);
+            UnregisterGameObject(collision.gameObject);
         }
 
         private void OnTriggerExit(Collider other)
         {
-            if (!ShouldDeRegister(WhenToDeRegister.OnTriggerExit))
+            if (!ShouldUnregister(WhenToUnregister.OnTriggerExit))
             {
                 return;
             }
 
-            DeRegisterGameObject(other.gameObject);
+            UnregisterGameObject(other.gameObject);
         }
 
-        private void OnTriggerExit2D(Collider2D collision)
+        private void OnTriggerExit2D(Collider2D other)
         {
-            if (!ShouldDeRegister(WhenToDeRegister.OnTriggerExit2D))
+            if (!ShouldUnregister(WhenToUnregister.OnTriggerExit2D))
             {
                 return;
             }
 
-            DeRegisterGameObject(collision.gameObject);
+            UnregisterGameObject(other.gameObject);
         }
     }
 }
