@@ -29,7 +29,8 @@ namespace SilverPillar.Integrations.MMTopDown
         [Title("Projectile")]
         [SerializeField]
         private WhereToGetComponentFrom m_WhereToGetProjectileFrom;
-        [SerializeField]
+        private bool m_ShowIf => m_WhereToGetProjectileFrom == WhereToGetComponentFrom.SelfAndChildren || m_WhereToGetProjectileFrom == WhereToGetComponentFrom.Parent;
+        [SerializeField, ShowIf(nameof(m_ShowIf))]
         private bool m_GetEvenIfGameObjectDeactivated;
 
         [SerializeField, ShowIf(

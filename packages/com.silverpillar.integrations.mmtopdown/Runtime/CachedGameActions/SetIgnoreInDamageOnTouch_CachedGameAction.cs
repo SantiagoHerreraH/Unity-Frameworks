@@ -37,12 +37,14 @@ namespace SilverPillar.Integrations.MMTopDown
         private bool m_LogErrorIfDaageOnTouchIsNull;
         [SerializeField, ShowIf(nameof(m_UseCalculator))]
         private bool m_LogErrorIfGameObjectCalculatorDidNotSetGameObjectCorrectly;
+        [SerializeField, ShowIf(nameof(m_UseCalculator))]
+        private bool m_LogErrorIfGameObjectCalculatorCalculatedNull;
 
         private GameObject m_Self;
 
         public ICachedGameAction Clone()
         {
-            return new SetIgnoreInDamageOnTouch_CachedGameAction 
+            return new SetIgnoreInDamageOnTouch_CachedGameAction
             {
                 m_WhichDamageOnTouch = m_WhichDamageOnTouch,
                 m_DamageOnTouch = m_DamageOnTouch,
@@ -61,18 +63,28 @@ namespace SilverPillar.Integrations.MMTopDown
             {
                 if (m_LogErrorIfDaageOnTouchIsNull)
                 {
-                    Debug.LogError("");
+                    Debug.LogError(
+                        $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                        $"Cannot execute '{m_IgnoringFunctionToCall}' because the DamageOnTouch reference is null. " +
+                        $"Component source: {m_WhichDamageOnTouch}.",
+                        m_Self);
                 }
                 return;
             }
 
             GameObject gameObj = null;
+            EnhancedDamageOnTouch enhancedDamageOnTouch = m_DamageOnTouch as EnhancedDamageOnTouch;
 
             switch (m_IgnoringFunctionToCall)
             {
                 case FunctionToCall.ClearIgnoreList:
 
                     m_DamageOnTouch.ClearIgnoreList();
+
+                    if (enhancedDamageOnTouch != null)
+                    {
+                        enhancedDamageOnTouch.ClearImmune();
+                    }
 
                     break;
                 case FunctionToCall.Ignore:
@@ -86,7 +98,11 @@ namespace SilverPillar.Integrations.MMTopDown
 
                             if (m_GameObjectCalculator == null)
                             {
-                                Debug.LogError("");
+                                Debug.LogError(
+                                    $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                                    $"Cannot execute '{FunctionToCall.Ignore}' on DamageOnTouch '{m_DamageOnTouch.name}' " +
+                                    $"because CustomGameObject is selected but no GameObject calculator has been assigned.",
+                                    m_Self);
                                 return;
                             }
 
@@ -96,7 +112,28 @@ namespace SilverPillar.Integrations.MMTopDown
                             break;
                     }
 
+                    if (gameObj == null)
+                    {
+                        if (m_LogErrorIfGameObjectCalculatorCalculatedNull)
+                        {
+                            Debug.LogError(
+                                $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                                $"Cannot add a GameObject to the ignore list of DamageOnTouch '{m_DamageOnTouch.name}' " +
+                                $"because the resolved GameObject is null. " +
+                                $"GameObject source: {m_WhoToIgnore}.",
+                                m_Self);
+                        }
+                        return;
+                    }
+
+
                     m_DamageOnTouch.IgnoreGameObject(gameObj);
+
+                    if (enhancedDamageOnTouch != null)
+                    {
+                        enhancedDamageOnTouch.AddImmune(gameObj);
+                    }
+
                     break;
                 case FunctionToCall.StopIgnoring:
 
@@ -109,7 +146,11 @@ namespace SilverPillar.Integrations.MMTopDown
 
                             if (m_GameObjectCalculator == null)
                             {
-                                Debug.LogError("");
+                                Debug.LogError(
+                                    $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                                    $"Cannot execute '{FunctionToCall.StopIgnoring}' on DamageOnTouch '{m_DamageOnTouch.name}' " +
+                                    $"because CustomGameObject is selected but no GameObject calculator has been assigned.",
+                                    m_Self);
                                 return;
                             }
 
@@ -119,7 +160,28 @@ namespace SilverPillar.Integrations.MMTopDown
                             break;
                     }
 
-                    m_DamageOnTouch.ClearIgnoreList();
+                    if (gameObj == null)
+                    {
+                        if (m_LogErrorIfGameObjectCalculatorCalculatedNull)
+                        {
+                            Debug.LogError(
+                                $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                                $"Cannot remove a GameObject from the ignore list of DamageOnTouch '{m_DamageOnTouch.name}' " +
+                                $"because the resolved GameObject is null. " +
+                                $"GameObject source: {m_WhoToIgnore}.",
+                                m_Self);
+                        }
+                        return;
+                    }
+
+
+                    m_DamageOnTouch.StopIgnoringObject(gameObj);
+
+                    if (enhancedDamageOnTouch != null)
+                    {
+                        enhancedDamageOnTouch.RemoveImmune(gameObj);
+                    }
+
                     break;
                 default:
                     break;
@@ -135,7 +197,9 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             if (gameObj == null)
             {
-                Debug.LogError("");
+                Debug.LogError(
+                    $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                    $"Cannot initialize the cached game action because the GameObject provided to SetGameObject is null.");
                 return false;
             }
 
@@ -145,7 +209,11 @@ namespace SilverPillar.Integrations.MMTopDown
             {
                 if (m_GameObjectCalculator == null)
                 {
-                    Debug.LogError("");
+                    Debug.LogError(
+                        $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                        $"Cannot initialize the cached game action for GameObject '{m_Self.name}' " +
+                        $"because '{m_IgnoringFunctionToCall}' requires a GameObject calculator, but none has been assigned.",
+                        m_Self);
                     return false;
                 }
 
@@ -153,7 +221,11 @@ namespace SilverPillar.Integrations.MMTopDown
                 {
                     if (m_LogErrorIfGameObjectCalculatorDidNotSetGameObjectCorrectly)
                     {
-                        Debug.LogError("");
+                        Debug.LogError(
+                            $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                            $"GameObject calculator '{m_GameObjectCalculator.GetType().Name}' " +
+                            $"failed to initialize with GameObject '{m_Self.name}'.",
+                            m_Self);
                     }
                     return false;
                 }
@@ -168,7 +240,12 @@ namespace SilverPillar.Integrations.MMTopDown
             {
                 if (m_LogErrorIfDaageOnTouchIsNull)
                 {
-                    Debug.LogError("");
+                    Debug.LogError(
+                        $"[{nameof(SetIgnoreInDamageOnTouch_CachedGameAction)}] " +
+                        $"Failed to obtain a DamageOnTouch reference while initializing " +
+                        $"the cached game action for GameObject '{m_Self.name}'. " +
+                        $"Component source: {m_WhichDamageOnTouch}.",
+                        m_Self);
                 }
                 return false;
             }

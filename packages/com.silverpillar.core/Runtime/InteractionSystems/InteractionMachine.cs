@@ -20,8 +20,11 @@ namespace SilverPillar.Core
         }
         [SerializeField]
         private bool m_DontInteractIfComponentDisabled;
+        [SerializeField]
+        private bool m_DontInteractIfGameObjectIsDisabled;
 
-        [SerializeField, ShowIf(nameof(m_DontInteractIfComponentDisabled))]
+        private bool m_ShowPrintMessage => m_DontInteractIfComponentDisabled || m_DontInteractIfGameObjectIsDisabled;
+        [SerializeField, ShowIf(nameof(m_ShowPrintMessage))]
         private bool m_PrintMessageIfCalledInteractWhileComponentDisabled;
 
         [SerializeField]
@@ -38,6 +41,19 @@ namespace SilverPillar.Core
         private void Awake()
         {
             Initialize();
+        }
+
+        public bool HasInteraction(InteractionName name)
+        {
+            Initialize();
+            return m_Interactions.ContainsKey(name);
+        }
+
+        public bool HasActiveInteraction(InteractionName name)
+        {
+            Initialize();
+
+            return m_Interactions.ContainsKey(name) && m_Interactions[name].IsActive;
         }
 
         private bool Initialize()
@@ -218,7 +234,7 @@ namespace SilverPillar.Core
 
         public void Interact(InteractionName interactionName, GameObject other)
         {
-            if (m_DontInteractIfComponentDisabled && !enabled)
+            if ((m_DontInteractIfComponentDisabled && !enabled) || (m_DontInteractIfGameObjectIsDisabled && !gameObject.activeInHierarchy))
             {
                 if (m_PrintMessageIfCalledInteractWhileComponentDisabled)
                 {
@@ -268,7 +284,7 @@ namespace SilverPillar.Core
         }
         public void InteractWithAllActive(GameObject other)
         {
-            if (m_DontInteractIfComponentDisabled && !enabled)
+            if ((m_DontInteractIfComponentDisabled && !enabled) || (m_DontInteractIfGameObjectIsDisabled && !gameObject.activeInHierarchy))
             {
                 if (m_PrintMessageIfCalledInteractWhileComponentDisabled)
                 {

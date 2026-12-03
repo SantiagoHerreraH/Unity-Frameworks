@@ -1,5 +1,6 @@
 using MoreMountains.Tools;
 using MoreMountains.TopDownEngine;
+using SilverPillar.Core;
 using UnityEngine;
 using UnityEngine.Events;
 
@@ -191,6 +192,8 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField]
         private UnityEvent<GameObject> m_OnEnterContactWithNewPossibleCarriedObject;
         [SerializeField]
+        private UnityEvent<GameObject> m_OnEnterContactWithNonCarriableObject;
+        [SerializeField]
         private UnityEvent<GameObject> m_OnExitContactWithPossibleCarriedObject;
 
         [Header("Grabbing Events")]
@@ -289,10 +292,19 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             GrabCarryAndThrowObject possibleCarriedObject;
 
-            if (collision.gameObject != _character.gameObject && collision.gameObject.TryGetComponent(out possibleCarriedObject))
+            if (collision.gameObject == _character.gameObject)
+            {
+                return;
+            }
+
+            if (collision.gameObject.TryGetComponent(out possibleCarriedObject))
             {
                 m_PossibleCarriedObject = possibleCarriedObject;
                 m_OnEnterContactWithNewPossibleCarriedObject?.Invoke(m_PossibleCarriedObject.gameObject);
+            }
+            else 
+            {
+                m_OnEnterContactWithNonCarriableObject?.Invoke(collision.gameObject);
             }
         }
 
@@ -300,10 +312,19 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             GrabCarryAndThrowObject possibleCarriedObject;
 
-            if (other.gameObject != _character.gameObject && other.gameObject.TryGetComponent(out possibleCarriedObject))
+            if (other.gameObject == _character.gameObject)
+            {
+                return;
+            }
+
+            if (other.gameObject.TryGetComponent(out possibleCarriedObject))
             {
                 m_PossibleCarriedObject = possibleCarriedObject;
                 m_OnEnterContactWithNewPossibleCarriedObject?.Invoke(m_PossibleCarriedObject.gameObject);
+            }
+            else
+            {
+                m_OnEnterContactWithNonCarriableObject?.Invoke(other.gameObject);
             }
         }
 
@@ -311,10 +332,19 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             GrabCarryAndThrowObject possibleCarriedObject;
 
-            if (collision.gameObject != _character.gameObject && collision.gameObject.TryGetComponent(out possibleCarriedObject))
+            if (collision.gameObject == _character.gameObject)
+            {
+                return;
+            }
+
+            if (collision.gameObject.TryGetComponent(out possibleCarriedObject))
             {
                 m_PossibleCarriedObject = possibleCarriedObject;
                 m_OnEnterContactWithNewPossibleCarriedObject?.Invoke(m_PossibleCarriedObject.gameObject);
+            }
+            else
+            {
+                m_OnEnterContactWithNonCarriableObject?.Invoke(collision.gameObject);
             }
         }
 
@@ -322,10 +352,19 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             GrabCarryAndThrowObject possibleCarriedObject;
 
-            if (collision.gameObject != _character.gameObject && collision.gameObject.TryGetComponent(out possibleCarriedObject))
+            if (collision.gameObject == _character.gameObject)
+            {
+                return;
+            }
+
+            if (collision.gameObject.TryGetComponent(out possibleCarriedObject))
             {
                 m_PossibleCarriedObject = possibleCarriedObject;
                 m_OnEnterContactWithNewPossibleCarriedObject?.Invoke(m_PossibleCarriedObject.gameObject);
+            }
+            else
+            {
+                m_OnEnterContactWithNonCarriableObject?.Invoke(collision.gameObject);
             }
         }
 
