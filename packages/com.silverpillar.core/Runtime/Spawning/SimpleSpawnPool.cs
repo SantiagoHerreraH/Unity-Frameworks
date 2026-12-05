@@ -128,8 +128,8 @@ namespace SilverPillar.Core
         private bool m_PrintWarningIfConditionDoesntApply;
 
         [Title("Events")]
-        [SerializeField]
-        private UnityEvent<GameObject> m_OnSpawn;
+        [OdinSerialize, ShowInInspector]
+        private Execution m_OnSpawn;
 
         private List<GameObject> m_Instances = new();
         private int m_NextReuseIndex = 0;
@@ -261,7 +261,7 @@ namespace SilverPillar.Core
                 obj.SetActive(true);
             }
 
-            m_OnSpawn?.Invoke(obj);
+            m_OnSpawn?.Trigger(obj, this);
 
             return obj;
         }

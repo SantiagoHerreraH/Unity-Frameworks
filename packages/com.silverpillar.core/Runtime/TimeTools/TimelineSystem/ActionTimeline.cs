@@ -23,6 +23,13 @@ namespace SilverPillar.Core
     [Serializable]
     public class ActionTimeline : IAction
     {
+
+        private enum TimerType
+        {
+            Scaled,
+            Unscaled
+        }
+
         // =========================================================
         // ACTION SEQUENCE DATA
         // =========================================================
@@ -909,6 +916,8 @@ namespace SilverPillar.Core
         [SerializeField, Min(0), ShowIf(nameof(m_HowToCalculateTimelineDuration), HowToCalculateTimelineDuration.SetDurationInTimeline)]
         private float m_Duration;
 
+        [SerializeField]
+        private TimerType m_TimerType = TimerType.Scaled;
 
         [Title("Sequence Config")]
         [SerializeField]
@@ -1047,7 +1056,7 @@ namespace SilverPillar.Core
         {
             m_Duration = other.m_Duration;
             m_HowToCalculateTimelineDuration = other.m_HowToCalculateTimelineDuration;
-
+            m_TimerType = other.m_TimerType;
 
             // ----------------------------
             // Sequence Data
@@ -1487,7 +1496,18 @@ namespace SilverPillar.Core
                 return;
             }
 
-            m_CurrentTime += Time.deltaTime;
+            switch (m_TimerType)
+            {
+                case TimerType.Scaled:
+                    m_CurrentTime += Time.deltaTime;
+                    break;
+                case TimerType.Unscaled:
+                    m_CurrentTime += Time.unscaledDeltaTime;
+                    break;
+                default:
+                    m_CurrentTime += Time.deltaTime;
+                    break;
+            }
 
             if (m_CurrentTime >= m_Duration)
             {

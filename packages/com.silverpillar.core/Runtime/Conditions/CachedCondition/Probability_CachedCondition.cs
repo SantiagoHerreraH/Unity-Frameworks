@@ -20,6 +20,8 @@ namespace SilverPillar.Core
             UnityRandom
         }
 
+        [Title("Settings")]
+
         [SerializeField]
         private RandomType m_RandomType;
 
@@ -28,6 +30,11 @@ namespace SilverPillar.Core
 
         [OdinSerialize, ShowInInspector, Tooltip("From 0 to 100")]
         private ICachedScore m_Percentage;
+
+
+        [Title("Debug")]
+        [SerializeField]
+        private bool m_PrintResult;
 
         private GameObject m_Self;
 
@@ -61,36 +68,44 @@ namespace SilverPillar.Core
 
             float percentage = m_Percentage.CalculateScore();
 
-            bool result;
+            bool roll;
 
             if (percentage <= 0f)
             {
-                result = false;
+                roll = false;
             }
             else if (percentage >= 100f)
             {
-                result = true;
+                roll = true;
             }
             else
             {
                 switch (m_RandomType)
                 {
                     case RandomType.RandomController:
-                        result = (RandomController.Instance.GetRandomFloat() * 100f) < percentage;
+                        roll = (RandomController.Instance.GetRandomFloat() * 100f) < percentage;
                         break;
                     case RandomType.UnityRandom:
-                        result = (UnityEngine.Random.value * 100f) < percentage;
+                        roll = (UnityEngine.Random.value * 100f) < percentage;
                         break;
                     default:
-                        result = false;
+                        roll = false;
                         break;
                 }
 
             }
 
-            return m_ProbabilityOfWhat == ProbabilityOf.OfReturningTrue
-                ? result
-                : !result;
+            bool finalResult = m_ProbabilityOfWhat == ProbabilityOf.OfReturningTrue
+            ? roll
+            : !roll;
+
+            if (m_PrintResult)
+            {
+                string targetName = m_Self != null ? m_Self.name : "null";
+                Debug.Log($"{nameof(Probability_CachedCondition)} in {targetName} returned {(finalResult ? "TRUE" : "FALSE")}", m_Self);
+            }
+
+            return finalResult;
         }
 
         public bool SetGameObject(GameObject self)

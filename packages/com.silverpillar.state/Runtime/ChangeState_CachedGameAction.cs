@@ -15,13 +15,17 @@ namespace SilverPillar.State
         private SelfType m_StateMachineToChangeState;
         [SerializeField, ShowIf(nameof(m_StateMachineToChangeState), SelfType.CustomGameObject)]
         private StateMachine m_CachedStateMachine;
+        [SerializeField]
+        private bool m_ForceStateChange;
 
         public ChangeState_CachedGameAction() { }
 
         public ChangeState_CachedGameAction(ChangeState_CachedGameAction other)
         {
             this.m_TargetStateTag = other.m_TargetStateTag;
+            this.m_StateMachineToChangeState = other.m_StateMachineToChangeState;
             this.m_CachedStateMachine = other.m_CachedStateMachine;
+            this.m_ForceStateChange = other.m_ForceStateChange;
         }
 
         public bool SetGameObject(GameObject gameObj)
@@ -42,7 +46,14 @@ namespace SilverPillar.State
         {
             if (m_CachedStateMachine != null && m_TargetStateTag != null)
             {
-                m_CachedStateMachine.ChangeState(m_TargetStateTag);
+                if (m_ForceStateChange)
+                {
+                    m_CachedStateMachine.ForceChangeState(m_TargetStateTag);
+                }
+                else
+                {
+                    m_CachedStateMachine.ChangeState(m_TargetStateTag);
+                }
             }
         }
         public ICachedGameAction Clone()

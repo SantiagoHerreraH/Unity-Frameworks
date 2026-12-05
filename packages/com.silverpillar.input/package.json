@@ -1,0 +1,10 @@
+{
+  "name": "com.silverpillar.input",
+  "displayName": "Silver Pillar Input System",
+  "version": "1.0.0",
+  "unity": "2022.3",
+  "description": "Input System Add-on for the SilverPillar framework.",
+  "author": {
+    "name": "Santiago Herrera Huerta"
+  }
+}
