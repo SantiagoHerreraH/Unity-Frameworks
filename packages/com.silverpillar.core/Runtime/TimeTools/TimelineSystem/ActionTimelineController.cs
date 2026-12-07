@@ -34,6 +34,8 @@ namespace SilverPillar.Core
             public TimerName TimelineName;
 
             [Title("Data")]
+            [SerializeField, Min(0), Tooltip("Zero == Infinite until called stop")]
+            private int m_NumberOfTimesToPlay = 1;
             public ActionTimelineCreatorScriptableObject.SegmentType ActionTimelineType;
             [SerializeField, ShowIf(nameof(ActionTimelineType), ActionTimelineCreatorScriptableObject.SegmentType.ActionTimeline)]
             [PropertySpace(SpaceAfter = 10)]
@@ -43,10 +45,20 @@ namespace SilverPillar.Core
             private ActionTimelineCreatorScriptableObject m_ActionTimelineCreatorScriptableObject;
 
             [Title("Events")]
-            [SerializeField]
-            private UnityEvent m_OnStart;
-            [SerializeField]
-            private UnityEvent m_OnEnd;
+            [SerializeField, Tooltip("Invoked once at the beginning of each loop, including the first.")]
+            private UnityEvent m_OnLoopStart;
+            [SerializeField, Tooltip("Invoked when each started loop ends, including when interrupted by StopTimeline.")]
+            private UnityEvent m_OnLoopEnd;
+            [SerializeField, Tooltip("Invoked once when a new playback session starts.")]
+            private UnityEvent m_OnTimelineStart;
+            [SerializeField, Tooltip("Invoked once when all loops finish or the playback session is stopped.")]
+            private UnityEvent m_OnTimelineEnd;
+
+            internal int NumberOfTimesToPlay => Mathf.Max(0, m_NumberOfTimesToPlay);
+            internal UnityEvent OnLoopStart => m_OnLoopStart;
+            internal UnityEvent OnLoopEnd => m_OnLoopEnd;
+            internal UnityEvent OnTimelineStart => m_OnTimelineStart;
+            internal UnityEvent OnTimelineEnd => m_OnTimelineEnd;
 
             public ActionTimeline Clone()
             {
@@ -69,18 +81,6 @@ namespace SilverPillar.Core
                         break;
                 }
 
-                if (actionTimeline != null)
-                {
-                    if (m_OnStart != null)
-                    {
-                        actionTimeline.SubscribeOnStart(() => m_OnStart?.Invoke()); // if this object is destroyed before timeline, want to prevent accessing null data
-                    }
-                    if (m_OnEnd != null)
-                    {
-                        actionTimeline.SubscribeOnEnd(() => m_OnEnd?.Invoke()); // if this object is destroyed before timeline, want to prevent accessing null data
-                    }
-                }
-
                 return actionTimeline;
             }
         }
@@ -88,12 +88,52 @@ namespace SilverPillar.Core
         [Serializable]
         public class ActionTimelineData
         {
+            [Title("Settings")]
             public WhenToStartTimeline WhenToStartTimeline;
             public WhenToStopTimeline WhenToStopTimeline;
+
+            [Title("Name")]
             public TimerName TimelineName;
 
+            [Title("Data")]
+            [SerializeField, Min(0), Tooltip("Zero == Infinite until called stop")]
+            private int m_NumberOfTimesToPlay = 1;
             [OdinSerialize]
             public ActionTimeline ActionTimeline;
+
+
+            [Title("Events")]
+            [SerializeField, Tooltip("Invoked once at the beginning of each loop, including the first.")]
+            private UnityEvent m_OnLoopStart;
+            [SerializeField, Tooltip("Invoked when each started loop ends, including when interrupted by StopTimeline.")]
+            private UnityEvent m_OnLoopEnd;
+            [SerializeField, Tooltip("Invoked once when a new playback session starts.")]
+            private UnityEvent m_OnTimelineStart;
+            [SerializeField, Tooltip("Invoked once when all loops finish or the playback session is stopped.")]
+            private UnityEvent m_OnTimelineEnd;
+
+            internal int NumberOfTimesToPlay => Mathf.Max(0, m_NumberOfTimesToPlay);
+            internal UnityEvent OnLoopStart => m_OnLoopStart;
+            internal UnityEvent OnLoopEnd => m_OnLoopEnd;
+            internal UnityEvent OnTimelineStart => m_OnTimelineStart;
+            internal UnityEvent OnTimelineEnd => m_OnTimelineEnd;
+        }
+
+        private enum TimelineCommand
+        {
+            Start,
+            Stop,
+            Play,
+            Pause,
+            Update,
+            Replace,
+            Remove
+        }
+
+        private struct PendingTimelineCommand
+        {
+            public TimelineCommand Command;
+            public ActionTimeline Replacement;
         }
 
         private class RuntimeTimelineData
@@ -103,8 +143,25 @@ namespace SilverPillar.Core
             public TimerName TimelineName;
             public ActionTimeline ActionTimeline;
 
+            public int NumberOfTimesToPlay = 1;
+            public int RemainingPlays;
+
+            public UnityEvent OnLoopStart;
+            public UnityEvent OnLoopEnd;
+            public UnityEvent OnTimelineStart;
+            public UnityEvent OnTimelineEnd;
+
+            // IsStarted describes the entire playback session, not a single loop.
             public bool IsStarted;
             public bool IsPlaying;
+            public bool IsLoopStarted;
+            public bool HasActionStarted;
+
+            // Allocate a queue only if a callback re-enters this timeline.
+            public bool IsProcessing;
+            public bool StopRequestedOnDisable;
+            public Queue<PendingTimelineCommand> PendingCommands;
+            public ulong LastUpdateVersion;
 
             /// <summary>
             /// Current position inside m_AllTimelineActions.
@@ -124,6 +181,16 @@ namespace SilverPillar.Core
         private List<ActionTimelineData> m_TimeLineActions =
             new List<ActionTimelineData>();
 
+        [Title("Events On All Timelines")]
+        [SerializeField, Tooltip("Invoked once at the beginning of each loop, including the first.")]
+        private UnityEvent m_OnLoopStart;
+        [SerializeField, Tooltip("Invoked when each started loop ends, including when interrupted by StopTimeline.")]
+        private UnityEvent m_OnLoopEnd;
+        [SerializeField, Tooltip("Invoked once when a new playback session starts.")]
+        private UnityEvent m_OnTimelineStart;
+        [SerializeField, Tooltip("Invoked once when all loops finish or the playback session is stopped.")]
+        private UnityEvent m_OnTimelineEnd;
+
 
         /// <summary>
         /// [0, m_ActiveTimelineCount) = currently playing timelines.
@@ -138,6 +205,10 @@ namespace SilverPillar.Core
         private int m_ActiveTimelineCount;
 
         private bool m_Initialized;
+        private bool m_IsDisabling;
+        private bool m_IsDestroying;
+        private ulong m_UpdateVersion;
+        private int m_ProcessingCommandCount;
 
 
         private void Awake()
@@ -161,117 +232,102 @@ namespace SilverPillar.Core
 
         private void Update()
         {
+            unchecked { m_UpdateVersion++; }
+
             int i = 0;
             while (i < m_ActiveTimelineCount)
             {
                 RuntimeTimelineData data = m_AllTimelineActions[i];
-                data.ActionTimeline.UpdateAction();
 
-                // A timeline that reaches its calculated duration ends itself.
-                // Keep controller state in sync instead of leaving a completed
-                // timeline permanently inside the active region.
-                if (data.IsStarted && data.IsPlaying &&
-                    !data.ActionTimeline.IsRunning)
+                // Callbacks can reorder the active region. Never update the
+                // same timeline twice in one frame, even after a restart.
+                if (data.LastUpdateVersion != m_UpdateVersion)
                 {
-                    data.IsStarted = false;
-                    data.IsPlaying = false;
-                    MoveToInactiveRegion(data);
+                    data.LastUpdateVersion = m_UpdateVersion;
+                    ExecuteCommand(data, TimelineCommand.Update);
                 }
 
-                // An end callback can remove/reorder timelines. When this
-                // index now contains a different active timeline, process it.
                 if (i < m_ActiveTimelineCount &&
                     ReferenceEquals(m_AllTimelineActions[i], data))
+                {
                     i++;
+                }
             }
         }
 
         private void OnDisable()
         {
             if (!m_Initialized)
-            {
                 return;
-            }
 
-            /*
-             * Don't directly iterate while calling StopTimeline(),
-             * because stopping a timeline changes its position inside
-             * m_AllTimelineActions.
-             *
-             * We iterate backwards through the inactive region first,
-             * then carefully process active timelines.
-             */
-
-            // Paused timelines can still technically be "started".
-            for (int i = m_AllTimelineActions.Count - 1;
-                 i >= m_ActiveTimelineCount;
-                 i--)
+            m_IsDisabling = true;
+            try
             {
-                RuntimeTimelineData data = m_AllTimelineActions[i];
-
-                if (data.WhenToStopTimeline == WhenToStopTimeline.OnDisable)
+                // Stop callbacks may remove or reorder other timelines.
+                // Snapshot only on this lifecycle event, never in Update.
+                var candidates = new List<RuntimeTimelineData>();
+                for (int i = 0; i < m_AllTimelineActions.Count; i++)
                 {
+                    RuntimeTimelineData data = m_AllTimelineActions[i];
+                    if (data.IsStarted &&
+                        data.WhenToStopTimeline == WhenToStopTimeline.OnDisable)
+                    {
+                        candidates.Add(data);
+                    }
+                }
+
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    RuntimeTimelineData data = candidates[i];
+                    if (data.IsProcessing)
+                        data.StopRequestedOnDisable = true;
                     StopTimeline(data);
                 }
             }
-
-            // Stop matching active timelines.
-            // If one is stopped, another active timeline is swapped into
-            // its position, so we intentionally don't increment i.
-            int activeIndex = 0;
-
-            while (activeIndex < m_ActiveTimelineCount)
+            finally
             {
-                RuntimeTimelineData data =
-                    m_AllTimelineActions[activeIndex];
-
-                if (data.WhenToStopTimeline ==
-                    WhenToStopTimeline.OnDisable)
-                {
-                    StopTimeline(data);
-                }
-                else
-                {
-                    activeIndex++;
-                }
+                m_IsDisabling = false;
             }
         }
 
         private void OnDestroy()
         {
             if (!m_Initialized)
-            {
                 return;
-            }
 
-            // Stop active timelines first. StopTimeline() reduces
-            // m_ActiveTimelineCount every time.
-            while (m_ActiveTimelineCount > 0)
+            m_IsDestroying = true;
+
+            // Start/Play/Add/Set cannot create new playback during destruction.
+            var candidates = new List<RuntimeTimelineData>(m_AllTimelineActions);
+            m_ProcessingCommandCount++;
+            try
             {
-                StopTimeline(m_AllTimelineActions[0]);
+                for (int i = 0; i < candidates.Count; i++)
+                    StopTimeline(candidates[i]);
             }
-
-            // Paused timelines are not in the active region but may still
-            // have IsStarted == true.
-            for (int i = m_AllTimelineActions.Count - 1; i >= 0; i--)
+            finally
             {
-                RuntimeTimelineData data = m_AllTimelineActions[i];
-
-                if (data.IsStarted)
-                {
-                    StopTimeline(data);
-                }
+                if (--m_ProcessingCommandCount == 0)
+                    ClearDestroyedController();
             }
+        }
+
+        private void ClearDestroyedController()
+        {
+            for (int i = 0; i < m_AllTimelineActions.Count; i++)
+                m_AllTimelineActions[i].ListIndex = -1;
 
             m_AllTimelineActions.Clear();
             m_TimelineLookup.Clear();
-
             m_ActiveTimelineCount = 0;
             m_Initialized = false;
         }
 
         public void SetTimeline(TimerName timelineName, ActionTimeline actionTimeline)
         {
+            if (m_IsDestroying)
+                return;
+
             Initialize();
 
             if (timelineName == null)
@@ -303,29 +359,33 @@ namespace SilverPillar.Core
                 return;
             }
 
-            /*
-             * If the existing timeline is running or paused-but-started,
-             * end it before replacing the underlying ActionTimeline.
-             */
-            if (data.IsStarted)
-            {
-                StopTimeline(data);
-            }
+            ExecuteCommand(data, TimelineCommand.Replace, actionTimeline);
+        }
+
+        private void ReplaceTimelineCore(RuntimeTimelineData data, ActionTimeline actionTimeline)
+        {
+            StopTimelineCore(data);
+            if (m_IsDestroying)
+                return;
 
             if (!actionTimeline.SetGameObject(gameObject))
             {
                 Debug.LogError(
                     $"{nameof(ActionTimelineController)} on {name}: " +
-                    $"One or more actions in timeline '{timelineName}' " +
+                    $"One or more actions in timeline '{data.TimelineName}' " +
                     $"failed to initialize with GameObject '{gameObject.name}'.",
                     this);
             }
 
+            // Preserve the registered name, loop count, events and settings.
             data.ActionTimeline = actionTimeline;
         }
 
         public void AddTimeline(TimerName timelineName, ActionTimeline actionTimeline)
         {
+            if (m_IsDestroying)
+                return;
+
             Initialize();
 
             if (timelineName == null)
@@ -393,6 +453,9 @@ namespace SilverPillar.Core
 
         public void RemoveTimeline(TimerName timelineName)
         {
+            if (m_IsDestroying)
+                return;
+
             if (timelineName == null)
             {
                 Debug.LogError(
@@ -417,12 +480,12 @@ namespace SilverPillar.Core
                 return;
             }
 
-            // Ensure EndAction() is called and that the timeline
-            // is moved out of the active region before removal.
-            if (data.IsStarted)
-            {
-                StopTimeline(data);
-            }
+            ExecuteCommand(data, TimelineCommand.Remove);
+        }
+
+        private void RemoveTimelineCore(RuntimeTimelineData data)
+        {
+            StopTimelineCore(data);
 
             int indexToRemove = data.ListIndex;
             int lastIndex = m_AllTimelineActions.Count - 1;
@@ -437,14 +500,14 @@ namespace SilverPillar.Core
             }
 
             m_AllTimelineActions.RemoveAt(lastIndex);
-            m_TimelineLookup.Remove(timelineName);
+            m_TimelineLookup.Remove(data.TimelineName);
 
             data.ListIndex = -1;
         }
 
         private void Initialize()
         {
-            if (m_Initialized)
+            if (m_Initialized || m_IsDestroying)
             {
                 return;
             }
@@ -499,6 +562,11 @@ namespace SilverPillar.Core
                     WhenToStopTimeline = source.WhenToStopTimeline,
                     TimelineName = source.TimelineName,
                     ActionTimeline = runtime,
+                    NumberOfTimesToPlay = source.NumberOfTimesToPlay,
+                    OnLoopStart = source.OnLoopStart,
+                    OnLoopEnd = source.OnLoopEnd,
+                    OnTimelineStart = source.OnTimelineStart,
+                    OnTimelineEnd = source.OnTimelineEnd,
                     IsStarted = false,
                     IsPlaying = false,
                     ListIndex = m_AllTimelineActions.Count
@@ -593,6 +661,11 @@ namespace SilverPillar.Core
                     WhenToStopTimeline = data.WhenToStopTimeline,
                     TimelineName = data.TimelineName,
                     ActionTimeline = runtimeTimeline,
+                    NumberOfTimesToPlay = data.NumberOfTimesToPlay,
+                    OnLoopStart = data.OnLoopStart,
+                    OnLoopEnd = data.OnLoopEnd,
+                    OnTimelineStart = data.OnTimelineStart,
+                    OnTimelineEnd = data.OnTimelineEnd,
 
                     IsStarted = false,
                     IsPlaying = false,
@@ -647,107 +720,292 @@ namespace SilverPillar.Core
 
         private void StartTimeline(RuntimeTimelineData data)
         {
-            if (data == null ||
-                data.ActionTimeline == null)
-            {
-                return;
-            }
-
-            if (data.IsStarted)
-            {
-                data.ActionTimeline.EndAction();
-            }
-
-            data.ActionTimeline.StartAction();
-
-            // A start-event listener may immediately end the timeline.
-            data.IsStarted = data.ActionTimeline.IsRunning;
-            data.IsPlaying = data.IsStarted;
-
-            if (data.IsPlaying)
-                MoveToActiveRegion(data);
-            else
-                MoveToInactiveRegion(data);
+            ExecuteCommand(data, TimelineCommand.Start);
         }
-
 
         public void StopTimeline(TimerName timelineName)
         {
-            if (!TryGetTimeline(
-                timelineName,
-                out RuntimeTimelineData data))
-            {
-                return;
-            }
-
-            StopTimeline(data);
+            if (TryGetTimeline(timelineName, out RuntimeTimelineData data))
+                StopTimeline(data);
         }
 
         private void StopTimeline(RuntimeTimelineData data)
         {
-            if (data == null ||
-                data.ActionTimeline == null ||
-                !data.IsStarted)
-            {
-                return;
-            }
-
-            data.ActionTimeline.EndAction();
-
-            data.IsStarted = false;
-            data.IsPlaying = false;
-
-            MoveToInactiveRegion(data);
+            ExecuteCommand(data, TimelineCommand.Stop);
         }
-
 
         public void PlayTimeline(TimerName timelineName)
         {
-            if (!TryGetTimeline(
-                timelineName,
-                out RuntimeTimelineData data))
-            {
-                return;
-            }
-
-            if (data.IsStarted)
-            {
-                if (data.IsPlaying)
-                {
-                    return;
-                }
-
-                data.IsPlaying = true;
-
-                MoveToActiveRegion(data);
-            }
-            else
-            {
-                StartTimeline(data);
-            }
+            if (TryGetTimeline(timelineName, out RuntimeTimelineData data))
+                ExecuteCommand(data, TimelineCommand.Play);
         }
-
 
         public void PauseTimeline(TimerName timelineName)
         {
-            if (!TryGetTimeline(
-                timelineName,
-                out RuntimeTimelineData data))
+            if (TryGetTimeline(timelineName, out RuntimeTimelineData data))
+                ExecuteCommand(data, TimelineCommand.Pause);
+        }
+
+        /// <summary>
+        /// Serializes transitions on the same timeline. UnityEvents and the
+        /// underlying actions can safely request Stop, Start, Pause, etc.
+        /// without recursively modifying a half-finished transition.
+        /// Different timelines can still be controlled immediately.
+        /// </summary>
+        private void ExecuteCommand(
+            RuntimeTimelineData data,
+            TimelineCommand command,
+            ActionTimeline replacement = null)
+        {
+            if (data == null || data.ListIndex < 0)
+                return;
+
+            if (data.IsProcessing)
             {
+                if (data.PendingCommands == null)
+                    data.PendingCommands = new Queue<PendingTimelineCommand>();
+
+                data.PendingCommands.Enqueue(new PendingTimelineCommand
+                {
+                    Command = command,
+                    Replacement = replacement
+                });
                 return;
             }
 
-            if (!data.IsStarted ||
-                !data.IsPlaying)
+            data.IsProcessing = true;
+            m_ProcessingCommandCount++;
+            try
             {
+                ExecuteCommandCore(data, command, replacement);
+
+                // Protect against an event that continuously restarts/stops
+                // its own timeline, which would otherwise freeze the frame.
+                const int maxReentrantCommands = 256;
+                int processed = 0;
+                while (data.ListIndex >= 0 && HasPendingCommands(data))
+                {
+                    if (processed++ >= maxReentrantCommands)
+                    {
+                        Debug.LogError(
+                            $"{nameof(ActionTimelineController)} on {name}: " +
+                            $"Too many recursive commands for timeline '{data.TimelineName}'.", this);
+                        break;
+                    }
+
+                    PendingTimelineCommand pending = data.PendingCommands.Dequeue();
+                    ExecuteCommandCore(data, pending.Command, pending.Replacement);
+                }
+            }
+            finally
+            {
+                data.PendingCommands?.Clear();
+                data.IsProcessing = false;
+                data.StopRequestedOnDisable = false;
+                if (--m_ProcessingCommandCount == 0 && m_IsDestroying)
+                    ClearDestroyedController();
+            }
+        }
+
+        private static bool HasPendingCommands(RuntimeTimelineData data)
+        {
+            return data.PendingCommands != null && data.PendingCommands.Count > 0;
+        }
+
+        private bool CanStartTimeline(RuntimeTimelineData data)
+        {
+            return !m_IsDestroying &&
+                !(data.WhenToStopTimeline == WhenToStopTimeline.OnDisable &&
+                  (m_IsDisabling || (data.StopRequestedOnDisable && !isActiveAndEnabled)));
+        }
+
+        private void ExecuteCommandCore(
+            RuntimeTimelineData data,
+            TimelineCommand command,
+            ActionTimeline replacement)
+        {
+            switch (command)
+            {
+                case TimelineCommand.Start:
+                    if (CanStartTimeline(data))
+                        StartTimelineCore(data);
+                    break;
+
+                case TimelineCommand.Stop:
+                    StopTimelineCore(data);
+                    break;
+
+                case TimelineCommand.Play:
+                    if (!CanStartTimeline(data))
+                        break;
+
+                    if (!data.IsStarted)
+                    {
+                        StartTimelineCore(data);
+                    }
+                    else if (!data.IsPlaying)
+                    {
+                        data.IsPlaying = true;
+                        MoveToActiveRegion(data);
+                    }
+                    break;
+
+                case TimelineCommand.Pause:
+                    if (data.IsStarted && data.IsPlaying)
+                    {
+                        data.IsPlaying = false;
+                        MoveToInactiveRegion(data);
+                    }
+                    break;
+
+                case TimelineCommand.Update:
+                    UpdateTimelineCore(data);
+                    break;
+
+                case TimelineCommand.Replace:
+                    if (!m_IsDestroying)
+                        ReplaceTimelineCore(data, replacement);
+                    break;
+
+                case TimelineCommand.Remove:
+                    if (!m_IsDestroying)
+                        RemoveTimelineCore(data);
+                    break;
+            }
+        }
+
+        private void StartTimelineCore(RuntimeTimelineData data)
+        {
+            if (data.ActionTimeline == null)
+                return;
+
+            // Start means restart, whereas Play resumes a paused session.
+            if (data.IsStarted)
+                StopTimelineCore(data);
+
+            if (!CanStartTimeline(data))
+                return;
+
+            data.RemainingPlays = data.NumberOfTimesToPlay;
+            data.IsStarted = true;
+            data.IsPlaying = true;
+            data.IsLoopStarted = false;
+            data.HasActionStarted = false;
+            MoveToActiveRegion(data);
+
+            data.OnTimelineStart?.Invoke();
+            m_OnTimelineStart?.Invoke();
+
+            // Give commands from the start event priority over starting a loop.
+            if (!HasPendingCommands(data) && CanStartTimeline(data))
+                StartLoop(data);
+        }
+
+        private void StartLoop(RuntimeTimelineData data)
+        {
+            if (!data.IsStarted || !data.IsPlaying)
+                return;
+
+            if (!data.IsLoopStarted)
+            {
+                data.IsLoopStarted = true;
+                data.OnLoopStart?.Invoke();
+                m_OnLoopStart?.Invoke();
+            }
+
+            // A stop, pause, restart or removal requested by OnLoopStart
+            // must be processed before executing the underlying actions.
+            if (!HasPendingCommands(data) && CanStartTimeline(data) &&
+                !data.HasActionStarted)
+            {
+                data.HasActionStarted = true;
+                data.ActionTimeline.StartAction();
+            }
+        }
+
+        private void UpdateTimelineCore(RuntimeTimelineData data)
+        {
+            if (!data.IsStarted || !data.IsPlaying)
+                return;
+
+            // May be between loops or waiting to start after a pause.
+            if (!data.HasActionStarted)
+            {
+                StartLoop(data);
+                if (!data.HasActionStarted || HasPendingCommands(data) || m_IsDestroying)
+                    return;
+            }
+
+            if (data.ActionTimeline.IsRunning)
+                data.ActionTimeline.UpdateAction();
+
+            if (!data.ActionTimeline.IsRunning)
+                CompleteLoop(data);
+        }
+
+        private void CompleteLoop(RuntimeTimelineData data)
+        {
+            // ActionTimeline already ended itself. Do not call EndAction again.
+            data.HasActionStarted = false;
+            data.IsLoopStarted = false;
+
+            // Infinite playback does not increment a counter that can overflow.
+            bool finished = data.NumberOfTimesToPlay != 0 &&
+                            --data.RemainingPlays == 0;
+
+            data.OnLoopEnd?.Invoke();
+            m_OnLoopEnd?.Invoke();
+
+            if (finished)
+            {
+                EndPlaybackSession(data);
                 return;
             }
 
+            // At most one loop completion per Update. A zero-duration infinite
+            // timeline therefore cannot recursively loop within the frame.
+            if (!HasPendingCommands(data) && CanStartTimeline(data))
+                StartLoop(data);
+        }
+
+        private void StopTimelineCore(RuntimeTimelineData data)
+        {
+            if (!data.IsStarted)
+                return;
+
+            bool invokeLoopEnd = data.IsLoopStarted;
+            bool endAction = data.HasActionStarted && data.ActionTimeline.IsRunning;
+
+            // Publish stopped state before any user callback runs.
+            ResetPlaybackState(data);
+
+            if (endAction)
+                data.ActionTimeline.EndAction();
+
+            if (invokeLoopEnd)
+            {
+                data.OnLoopEnd?.Invoke();
+                m_OnLoopEnd?.Invoke();
+            }
+
+            data.OnTimelineEnd?.Invoke();
+            m_OnTimelineEnd?.Invoke();
+        }
+
+        private void EndPlaybackSession(RuntimeTimelineData data)
+        {
+            ResetPlaybackState(data);
+            data.OnTimelineEnd?.Invoke();
+            m_OnTimelineEnd?.Invoke();
+        }
+
+        private void ResetPlaybackState(RuntimeTimelineData data)
+        {
+            data.IsStarted = false;
             data.IsPlaying = false;
-
-            // Don't call EndAction().
-            // The timeline remains started, but is removed from
-            // the per-frame Update region.
+            data.IsLoopStarted = false;
+            data.HasActionStarted = false;
+            data.RemainingPlays = 0;
             MoveToInactiveRegion(data);
         }
 
@@ -831,6 +1089,9 @@ namespace SilverPillar.Core
             out RuntimeTimelineData timelineData)
         {
             timelineData = null;
+
+            if (m_IsDestroying)
+                return false;
 
             if (timelineName == null)
             {

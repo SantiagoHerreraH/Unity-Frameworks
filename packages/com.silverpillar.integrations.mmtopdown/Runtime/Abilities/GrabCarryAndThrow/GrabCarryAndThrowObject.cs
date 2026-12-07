@@ -27,6 +27,12 @@ namespace SilverPillar.Integrations.MMTopDown
 
 
         [Header("Carry")]
+        [SerializeField]
+        private bool m_BlockCarry;
+        public void SetBlockCarry(bool blocked)
+        {
+            m_BlockCarry = blocked;
+        }
 
         [SerializeField, Tooltip("Minimum Grip strength to be carried")]
         private float m_MinimumGripStrengthToBeCarried = 0;
@@ -203,7 +209,8 @@ namespace SilverPillar.Integrations.MMTopDown
         internal bool Grab(CharacterGrabCarryAndThrow carrier)
         {
             if (carrier == null || !isActiveAndEnabled ||
-                m_MinimumGripStrengthToBeCarried > carrier.CurrentGripStrength)
+                m_MinimumGripStrengthToBeCarried > carrier.CurrentGripStrength || 
+                m_BlockCarry)
             {
                 return false;
             }

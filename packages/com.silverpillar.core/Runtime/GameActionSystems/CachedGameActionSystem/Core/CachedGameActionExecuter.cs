@@ -57,6 +57,20 @@ namespace SilverPillar.Core
         private float m_CurrentInterval = 0;
         private float m_CurrentTime = 0;
 
+
+        [Title("Block Call Settings")]
+        [SerializeField]
+        private bool m_BlockCallIfGameObjectDeactivated;
+        [SerializeField]
+        private bool m_BlockCallIfComponentIsDisabled;
+
+        private bool m_ShowIfPrint => m_BlockCallIfGameObjectDeactivated || m_BlockCallIfComponentIsDisabled;
+        [SerializeField, ShowIf(nameof(m_ShowIfPrint))]
+        private bool m_PrintIfCallBlocked;
+        private bool m_ShowLogType => m_ShowIfPrint && m_PrintIfCallBlocked;
+        [SerializeField, ShowIf(nameof(m_ShowLogType))]
+        private LogType m_LogType;
+
         [Title("Debug")]
         [SerializeField]
         private bool m_DrawDebug = false;
@@ -304,6 +318,17 @@ namespace SilverPillar.Core
         [Button, Title("Manual Execution")]
         public void Execute()
         {
+            if ((m_BlockCallIfGameObjectDeactivated && !gameObject.activeInHierarchy) || 
+                (m_BlockCallIfComponentIsDisabled && !enabled))
+            {
+                if (m_PrintIfCallBlocked)
+                {
+                    DebugTools.Log($"Call Blocked in component {nameof(CachedGameActionExecuter)} because gameobject {gameObject.name} is disabled.", m_LogType);
+                }
+
+                return;
+            }
+
             Initialize();
 
             SortActionsByPriority();

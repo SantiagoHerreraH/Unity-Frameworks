@@ -11,6 +11,50 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField, Range(0.1f, 1f)]
         private float m_ReticleFollowSpeed = 0.7f;
 
+        [MMInspectorGroup("Block Movement", true, 11)]
+        [SerializeField]
+        private bool m_DontMoveIfTimeScaleZero;
+
+        /// <summary>
+		/// Every frame, we compute the aim direction and rotate the weapon accordingly
+		/// </summary>
+		protected override void Update()
+        {
+            HideMousePointer();
+            HideReticle();
+
+            if (m_DontMoveIfTimeScaleZero && Time.timeScale == 0)
+            {
+                return;
+            }
+            else if (GameManager.HasInstance && GameManager.Instance.Paused)
+            {
+                return;
+            }
+
+            GetCurrentAim();
+            DetermineWeaponRotation();
+        }
+
+        /// <summary>
+        /// At fixed update we move the target and reticle
+        /// </summary>
+        protected override void FixedUpdate()
+        {
+            if (m_DontMoveIfTimeScaleZero && Time.timeScale == 0)
+            {
+                return;
+            }
+            else if (GameManager.Instance.Paused)
+            {
+                return;
+            }
+
+            MoveTarget();
+            MoveReticle();
+            UpdatePlane();
+        }
+
         protected override void MoveReticle()
         {
             if (ReticleType == ReticleTypes.None) { return; }
