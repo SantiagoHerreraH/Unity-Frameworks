@@ -11,7 +11,7 @@ namespace SilverPillar.State
         private StateTag m_TargetStateTag;
 
         [SerializeField]
-        private bool m_NullStateOnEndState = true;
+        private bool m_NullStateOnEndAction = true;
 
         private StateMachine m_CachedStateMachine;
 
@@ -20,7 +20,7 @@ namespace SilverPillar.State
         public ChangeState_Action(ChangeState_Action other)
         {
             this.m_TargetStateTag = other.m_TargetStateTag;
-            this.m_NullStateOnEndState = other.m_NullStateOnEndState;
+            this.m_NullStateOnEndAction = other.m_NullStateOnEndAction;
             this.m_CachedStateMachine = other.m_CachedStateMachine;
         }
 
@@ -58,7 +58,7 @@ namespace SilverPillar.State
 
         public void EndAction()
         {
-            if (m_NullStateOnEndState && m_CachedStateMachine != null && m_TargetStateTag != null)
+            if (m_NullStateOnEndAction && m_CachedStateMachine != null && m_TargetStateTag != null)
             {
                 m_CachedStateMachine.NullCurrentState();
             }

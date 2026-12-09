@@ -21,6 +21,12 @@ namespace SilverPillar.Core
         OnDisable
     }
 
+    public enum WhatHappensIfCallStartWhileTimelinePlaying
+    {
+        StartAgain,
+        IgnoreCall // Which means that it can only start if its not playing
+    }
+
     public class ActionTimelineController : SerializedMonoBehaviour
     {
         [Serializable]
@@ -29,6 +35,7 @@ namespace SilverPillar.Core
             [Title("Settings")]
             public WhenToStartTimeline WhenToStartTimeline;
             public WhenToStopTimeline WhenToStopTimeline;
+            public WhatHappensIfCallStartWhileTimelinePlaying WhatHappensIfCallStartWhileTimelinePlaying;
 
             [Title("Name")]
             public TimerName TimelineName;
@@ -91,6 +98,7 @@ namespace SilverPillar.Core
             [Title("Settings")]
             public WhenToStartTimeline WhenToStartTimeline;
             public WhenToStopTimeline WhenToStopTimeline;
+            public WhatHappensIfCallStartWhileTimelinePlaying WhatHappensIfCallStartWhileTimelinePlaying;
 
             [Title("Name")]
             public TimerName TimelineName;
@@ -140,6 +148,7 @@ namespace SilverPillar.Core
         {
             public WhenToStartTimeline WhenToStartTimeline;
             public WhenToStopTimeline WhenToStopTimeline;
+            public WhatHappensIfCallStartWhileTimelinePlaying WhatHappensIfCallStartWhileTimelinePlaying;
             public TimerName TimelineName;
             public ActionTimeline ActionTimeline;
 
@@ -438,6 +447,9 @@ namespace SilverPillar.Core
                     WhenToStopTimeline =
                         WhenToStopTimeline.DontStopAutomatically,
 
+                    WhatHappensIfCallStartWhileTimelinePlaying =
+                        WhatHappensIfCallStartWhileTimelinePlaying.StartAgain,
+
                     TimelineName = timelineName,
                     ActionTimeline = actionTimeline,
 
@@ -560,6 +572,7 @@ namespace SilverPillar.Core
                 {
                     WhenToStartTimeline = source.WhenToStartTimeline,
                     WhenToStopTimeline = source.WhenToStopTimeline,
+                    WhatHappensIfCallStartWhileTimelinePlaying = source.WhatHappensIfCallStartWhileTimelinePlaying,
                     TimelineName = source.TimelineName,
                     ActionTimeline = runtime,
                     NumberOfTimesToPlay = source.NumberOfTimesToPlay,
@@ -659,6 +672,7 @@ namespace SilverPillar.Core
                 {
                     WhenToStartTimeline = data.WhenToStartTimeline,
                     WhenToStopTimeline = data.WhenToStopTimeline,
+                    WhatHappensIfCallStartWhileTimelinePlaying = data.WhatHappensIfCallStartWhileTimelinePlaying,
                     TimelineName = data.TimelineName,
                     ActionTimeline = runtimeTimeline,
                     NumberOfTimesToPlay = data.NumberOfTimesToPlay,
@@ -720,7 +734,20 @@ namespace SilverPillar.Core
 
         private void StartTimeline(RuntimeTimelineData data)
         {
+            // Discard a no-op before it can allocate a reentrant command queue
+            // or defer StartLoop. If earlier commands are pending, preserve
+            // FIFO ordering (for example, Stop followed by Start).
+            if (data != null && ShouldIgnoreStart(data) && !HasPendingCommands(data))
+                return;
+
             ExecuteCommand(data, TimelineCommand.Start);
+        }
+
+        private static bool ShouldIgnoreStart(RuntimeTimelineData data)
+        {
+            return data.IsPlaying &&
+                   data.WhatHappensIfCallStartWhileTimelinePlaying ==
+                       WhatHappensIfCallStartWhileTimelinePlaying.IgnoreCall;
         }
 
         public void StopTimeline(TimerName timelineName)
@@ -876,10 +903,12 @@ namespace SilverPillar.Core
 
         private void StartTimelineCore(RuntimeTimelineData data)
         {
-            if (data.ActionTimeline == null)
+            // Recheck here because queued commands may have changed the state.
+            if (data.ActionTimeline == null || ShouldIgnoreStart(data))
                 return;
 
-            // Start means restart, whereas Play resumes a paused session.
+            // Start restarts an allowed session, including a paused session,
+            // whereas Play resumes a paused session.
             if (data.IsStarted)
                 StopTimelineCore(data);
 

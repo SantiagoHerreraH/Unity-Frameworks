@@ -255,6 +255,15 @@ namespace MoreMountains.TopDownEngine
                     ""processors"": """",
                     ""interactions"": """",
                     ""initialStateCheck"": false
+                },
+                {
+                    ""name"": ""Parry"",
+                    ""type"": ""Button"",
+                    ""id"": ""47c1950f-a22f-4aea-b208-3f8ebeb66cf2"",
+                    ""expectedControlType"": """",
+                    ""processors"": """",
+                    ""interactions"": """",
+                    ""initialStateCheck"": false
                 }
             ],
             ""bindings"": [
@@ -609,6 +618,17 @@ namespace MoreMountains.TopDownEngine
                     ""action"": ""Super"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
+                },
+                {
+                    ""name"": """",
+                    ""id"": ""fe0395e0-9d9e-4b2a-ae9f-f3adcc183dd0"",
+                    ""path"": ""<Keyboard>/q"",
+                    ""interactions"": """",
+                    ""processors"": """",
+                    ""groups"": "";Keyboard"",
+                    ""action"": ""Parry"",
+                    ""isComposite"": false,
+                    ""isPartOfComposite"": false
                 }
             ]
         }
@@ -663,6 +683,7 @@ namespace MoreMountains.TopDownEngine
             m_PlayerControls_Throw = m_PlayerControls.FindAction("Throw", throwIfNotFound: true);
             m_PlayerControls_Grab = m_PlayerControls.FindAction("Grab", throwIfNotFound: true);
             m_PlayerControls_Super = m_PlayerControls.FindAction("Super", throwIfNotFound: true);
+            m_PlayerControls_Parry = m_PlayerControls.FindAction("Parry", throwIfNotFound: true);
         }
 
         ~@GameInputActions()
@@ -761,6 +782,7 @@ namespace MoreMountains.TopDownEngine
         private readonly InputAction m_PlayerControls_Throw;
         private readonly InputAction m_PlayerControls_Grab;
         private readonly InputAction m_PlayerControls_Super;
+        private readonly InputAction m_PlayerControls_Parry;
         /// <summary>
         /// Provides access to input actions defined in input action map "PlayerControls".
         /// </summary>
@@ -845,6 +867,10 @@ namespace MoreMountains.TopDownEngine
             /// </summary>
             public InputAction @Super => m_Wrapper.m_PlayerControls_Super;
             /// <summary>
+            /// Provides access to the underlying input action "PlayerControls/Parry".
+            /// </summary>
+            public InputAction @Parry => m_Wrapper.m_PlayerControls_Parry;
+            /// <summary>
             /// Provides access to the underlying input action map instance.
             /// </summary>
             public InputActionMap Get() { return m_Wrapper.m_PlayerControls; }
@@ -924,6 +950,9 @@ namespace MoreMountains.TopDownEngine
                 @Super.started += instance.OnSuper;
                 @Super.performed += instance.OnSuper;
                 @Super.canceled += instance.OnSuper;
+                @Parry.started += instance.OnParry;
+                @Parry.performed += instance.OnParry;
+                @Parry.canceled += instance.OnParry;
             }
 
             /// <summary>
@@ -989,6 +1018,9 @@ namespace MoreMountains.TopDownEngine
                 @Super.started -= instance.OnSuper;
                 @Super.performed -= instance.OnSuper;
                 @Super.canceled -= instance.OnSuper;
+                @Parry.started -= instance.OnParry;
+                @Parry.performed -= instance.OnParry;
+                @Parry.canceled -= instance.OnParry;
             }
 
             /// <summary>
@@ -1181,6 +1213,13 @@ namespace MoreMountains.TopDownEngine
             /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
             /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
             void OnSuper(InputAction.CallbackContext context);
+            /// <summary>
+            /// Method invoked when associated input action "Parry" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
+            /// </summary>
+            /// <seealso cref="UnityEngine.InputSystem.InputAction.started" />
+            /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
+            /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
+            void OnParry(InputAction.CallbackContext context);
         }
     }
 }

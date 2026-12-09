@@ -113,11 +113,11 @@ namespace SilverPillar.Integrations.MMTopDown
         [SerializeField, Tooltip("Input is current health divided by maximum health, clamped between 0 and 1.")]
         private UnityEvent<float> m_OnCurrentHealthChangeUnitPercentage = new();
 
-        [MMInspectorGroup("On Damaged Events", true, 36)]
+        [MMInspectorGroup("On Try Damaged Events", true, 36)]
+        [SerializeField]
+        private UnityEvent<GameObject> m_OnTryDamaged = new();
         [SerializeField]
         private UnityEvent<GameObject> m_OnDamaged = new();
-
-        [MMInspectorGroup("On Not Damaged Events", true, 37)]
         [SerializeField]
         private UnityEvent<GameObject> m_OnNotDamaged = new();
 
@@ -167,6 +167,8 @@ namespace SilverPillar.Integrations.MMTopDown
             Vector3 damageDirection,
             List<TypedDamage> typedDamages = null)
         {
+            m_OnTryDamaged?.Invoke(instigator);
+
             if (!CanTakeDamageFrom(instigator))
             {
                 m_OnNotDamaged?.Invoke(instigator);
