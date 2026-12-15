@@ -33,6 +33,7 @@ namespace SilverPillar.Core
         [OdinSerialize, ShowInInspector, ShowIf(nameof(m_ConditionType), ChooserConditionType.ChooseUntilMeetMaxNumber)]
         private IntCachedScore m_MaxNumberOfInstancesToReturn;
 
+
         [Title("Data")]
         [OdinSerialize, ShowInInspector]
         private List<ConditionAndData<TOption>> m_Data;

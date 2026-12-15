@@ -2,8 +2,6 @@ using Sirenix.OdinInspector;
 using Sirenix.Serialization;
 using System;
 using System.Collections.Generic;
-using UnityEngine;
-using static UnityEditor.Progress;
 
 namespace SilverPillar.Core
 {
@@ -11,13 +9,17 @@ namespace SilverPillar.Core
     public class ChooseValue<T> : IChoose
     {
         [OdinSerialize, ShowInInspector]
-        private List<T> m_ActionsToAlwaysChoose;
+        private List<T> m_ValuesToAlwaysChoose = new();
+
         [OdinSerialize, ShowInInspector]
         private IChooseData<T> m_Chooser;
+
         public IChooseData<T> Chooser => m_Chooser;
+
         private DataFromChoosing<T> m_DataFromChoosing;
 
         public ChooseValue() { }
+
         public ChooseValue(ChooseValue<T> other)
         {
             m_Chooser = other.Chooser.Clone();
@@ -25,18 +27,37 @@ namespace SilverPillar.Core
             m_DataFromChoosing.Clear();
             m_DataFromChoosing.Append(other.m_DataFromChoosing);
 
-            if (other.m_ActionsToAlwaysChoose != null)
+            if (other.m_ValuesToAlwaysChoose != null)
             {
-                for (int i = 0; i < other.m_ActionsToAlwaysChoose.Count; i++)
-                {
-                    m_ActionsToAlwaysChoose.Add(other.m_ActionsToAlwaysChoose[i]);
-                }
+                m_ValuesToAlwaysChoose =
+                    new List<T>(other.m_ValuesToAlwaysChoose);
             }
         }
 
         public void Choose()
         {
             m_DataFromChoosing = m_Chooser.ChooseData();
+
+            if (m_ValuesToAlwaysChoose == null ||
+                m_ValuesToAlwaysChoose.Count == 0)
+            {
+                return;
+            }
+
+            List<T> chosenData = m_DataFromChoosing.ChosenData;
+            List<T> notChosenData = m_DataFromChoosing.NotChosenData;
+
+            for (int i = 0; i < m_ValuesToAlwaysChoose.Count; i++)
+            {
+                T value = m_ValuesToAlwaysChoose[i];
+
+                if (!chosenData.Contains(value))
+                {
+                    chosenData.Add(value);
+                }
+
+                notChosenData.Remove(value);
+            }
         }
 
         public ChooseValue<T> Clone()
@@ -48,10 +69,12 @@ namespace SilverPillar.Core
         {
             return m_DataFromChoosing.ChosenData;
         }
+
         public List<T> GetNotChosenValues()
         {
             return m_DataFromChoosing.NotChosenData;
         }
+
         public List<T> AllValues()
         {
             return m_DataFromChoosing.AllData();

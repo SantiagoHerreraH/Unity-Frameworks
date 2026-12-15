@@ -78,6 +78,12 @@ namespace SilverPillar.Core
         }
     }
 
+    public enum NumberOfInstancesToChooseSetting
+    {
+        OnlyChooseOne,
+        ChooseN
+    }
+
     public interface IChooseData<TOption>
     {
         public List<TOption> AllData();
