@@ -31,10 +31,13 @@ namespace SilverPillar.Projectile
             SpwnInRaycastHitFromPlace
         }
 
-        [OdinSerialize, ShowInInspector]
-        public ICachedScore DistanceBetweenProjectiles;
+        [Title("Amount")]
         [OdinSerialize, ShowInInspector]
         public IntCachedScore MaxProjectileNumber;
+
+        [Title("Space")]
+        [OdinSerialize, ShowInInspector]
+        public ICachedScore DistanceBetweenProjectiles;
         [SerializeField]
         private WhereToSpawn m_WhereToSpawn;
         [SerializeField, ShowIf(nameof(m_WhereToSpawn), WhereToSpawn.SpwnInRaycastHitFromPlace), Tooltip("Self means weapon space")]
@@ -43,6 +46,10 @@ namespace SilverPillar.Projectile
         private Vector3 m_RaycastDirection;
         [SerializeField, ShowIf(nameof(m_WhereToSpawn), WhereToSpawn.SpwnInRaycastHitFromPlace)]
         private float m_RaycastLength;
+
+        [Title("Timing")]
+        [OdinSerialize, ShowInInspector, Tooltip("A projectile automatically spawns on time zero.")]
+        private ICachedScore m_TimingBetweenSpawn;
 
         public ChainedSpawningData Clone()
         {

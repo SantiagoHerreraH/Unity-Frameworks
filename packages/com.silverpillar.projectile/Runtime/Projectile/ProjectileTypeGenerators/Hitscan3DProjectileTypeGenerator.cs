@@ -10,9 +10,5 @@ namespace SilverPillar.Projectile
     {
         [OdinSerialize, ShowInInspector]
         private ChooseValue<Hitscan3DProjectileType> m_SpeedTypesToChooseFrom;
-        public override GameObject GenerateProjectile()
-        {
-            throw new System.NotImplementedException();
-        }
     }
 }

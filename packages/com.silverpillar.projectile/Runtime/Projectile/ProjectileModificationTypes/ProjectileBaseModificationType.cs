@@ -12,4 +12,9 @@ namespace SilverPillar.Projectile
     {
 
     }
+
+    public abstract class ProjectileBaseModificationData
+    {
+
+    }
 }

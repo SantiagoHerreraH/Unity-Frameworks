@@ -5,6 +5,5 @@ namespace SilverPillar.Projectile
 {
     public abstract class ProjectileBaseType : SaveableScriptableObject
     {
-        public abstract GameObject GenerateProjectile();
     }
 }

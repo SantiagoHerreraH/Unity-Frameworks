@@ -13,7 +13,7 @@ namespace SilverPillar.Projectile
         OnProjectileCollision
     }
 
-    public class ProjectileCollisionType<T> : SaveableScriptableObject where T : ProjectileBaseModificationType
+    public class ProjectileBaseCollisionTypeGenerator<T> : SaveableScriptableObject where T : ProjectileBaseModificationType
     {
         [OdinSerialize, ShowInInspector]
         private ChooseValue<LayerMask> m_LayerMasksToChooseFrom;
@@ -39,17 +39,21 @@ namespace SilverPillar.Projectile
         private ChooseValue<T> m_ProjectileModificationType;
 
 
-        [FoldoutGroup("Redirection")]
+        [FoldoutGroup("Weapon Spawn")]
         [OdinSerialize, ShowInInspector]
         private ChooseValue<WhenToChooseConditions> m_WhenToChooseToChangeWeapon;
 
-        [FoldoutGroup("Redirection/If Choose Redirected On Creation")]
+        [FoldoutGroup("Weapon Spawn/If Choose Redirected On Creation")]
         [OdinSerialize, ShowInInspector]
         private ChooseValue<CachedCondition> m_ChooseToChangeWeaponOnCreation;
 
-        [FoldoutGroup("Redirection/If Choose Redirected On Collision")]
+        [FoldoutGroup("Weapon Spawn/If Choose Redirected On Collision")]
         [OdinSerialize, ShowInInspector]
         private ChooseValue<InteractionCondition> m_ChooseToChangeWeaponOnCollision;
+
+        [FoldoutGroup("Weapon Spawn/If Choose Redirected On Collision")]
+        [OdinSerialize, ShowInInspector]
+        private ChooseValue<WeaponType> m_WeaponTypeToChoose;
     }
 
     

@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace SilverPillar.Projectile
@@ -6,5 +7,11 @@ namespace SilverPillar.Projectile
     public class ChainedProjectileModificationType : ProjectileBaseModificationType
     {
     
+    }
+
+    [Serializable]
+    public class ChainedProjectileModificationData : ProjectileBaseModificationData
+    {
+
     }
 }

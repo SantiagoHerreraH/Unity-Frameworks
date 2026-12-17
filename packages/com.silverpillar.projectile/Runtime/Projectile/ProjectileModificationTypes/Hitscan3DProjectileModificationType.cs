@@ -7,4 +7,9 @@ namespace SilverPillar.Projectile
     {
     
     }
+    
+    public class Hitscan3DProjectileModificationData : ProjectileBaseModificationData
+    {
+
+    }
 }

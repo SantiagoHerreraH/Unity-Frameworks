@@ -2,6 +2,7 @@ using SilverPillar.Core;
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace SilverPillar.Projectile
@@ -18,10 +19,34 @@ namespace SilverPillar.Projectile
         [Title("Rotation")]
         [SerializeField]
         private RotationType m_RotationTypesToChooseFrom;
+        [Title("Collision Types")]
+        [SerializeField]
+        private List<ProjectileCollisionType> m_ProjectileCollisionTypes;
 
-        public override GameObject GenerateProjectile()
+        public ProjectData CreateData()
         {
-            throw new NotImplementedException();
+            return new ProjectData { };//complete this
         }
+
+    }
+
+    [Serializable]
+    public class ProjectData
+    {
+        [Title("Speed")]
+        [OdinSerialize, ShowInInspector]
+        private SpeedData m_SpeedType;
+
+        [Title("Movement Direction")]
+        [OdinSerialize, ShowInInspector]
+        private DirectionData m_DirectionType;
+
+        [Title("Rotation")]
+        [OdinSerialize, ShowInInspector]
+        private RotationData m_RotationTypesToChooseFrom;
+
+        [Title("Collision Types")]
+        [OdinSerialize, ShowInInspector]
+        private List<ProjectileCollisionData> m_ProjectileCollisionTypes;
     }
 }

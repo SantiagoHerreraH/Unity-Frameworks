@@ -5,8 +5,7 @@ using UnityEngine;
 
 namespace SilverPillar.Core
 {
-    [Serializable]
-    public class IntCachedScore : ICachedScore
+    public class IntRounding
     {
         public enum HowToRoundVariable
         {
@@ -15,11 +14,35 @@ namespace SilverPillar.Core
             StandardMathRounding
         }
 
+        public static int Round(HowToRoundVariable howToRoundVariable, float value)
+        {
+            switch (howToRoundVariable)
+            {
+                case HowToRoundVariable.Floor:
+                    return Mathf.FloorToInt(value);
+
+                case HowToRoundVariable.Ceil:
+                    return Mathf.CeilToInt(value);
+
+                case HowToRoundVariable.StandardMathRounding:
+                    return Mathf.RoundToInt(value);
+
+                default:
+                    return (int)value;
+            }
+        }
+    }
+    
+
+    [Serializable]
+    public class IntCachedScore : ICachedScore
+    {
+
         [OdinSerialize, ShowInInspector]
         private ICachedScore m_Score;
 
         [SerializeField]
-        private HowToRoundVariable m_HowToRoundVariable;
+        private IntRounding.HowToRoundVariable m_HowToRoundVariable;
 
         public bool SetGameObject(GameObject gameObj)
         {
@@ -42,20 +65,8 @@ namespace SilverPillar.Core
 
             float rawScore = m_Score.CalculateScore();
 
-            switch (m_HowToRoundVariable)
-            {
-                case HowToRoundVariable.Floor:
-                    return Mathf.FloorToInt(rawScore);
-
-                case HowToRoundVariable.Ceil:
-                    return Mathf.CeilToInt(rawScore);
-
-                case HowToRoundVariable.StandardMathRounding:
-                    return Mathf.RoundToInt(rawScore);
-
-                default:
-                    return (int)rawScore;
-            }
+            return IntRounding.Round(m_HowToRoundVariable, rawScore);
+            
         }
 
         public ICachedScore Clone()

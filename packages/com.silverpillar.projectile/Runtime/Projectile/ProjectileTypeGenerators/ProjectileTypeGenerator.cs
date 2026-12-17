@@ -18,10 +18,5 @@ namespace SilverPillar.Projectile
         [Title("Rotation")]
         [OdinSerialize, ShowInInspector]
         private ChooseValue<RotationType> m_RotationTypesToChooseFrom;
-
-        public override GameObject GenerateProjectile()
-        {
-            throw new NotImplementedException();
-        }
     }
 }
