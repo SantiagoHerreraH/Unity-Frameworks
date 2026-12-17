@@ -10,6 +10,11 @@ namespace SilverPillar.Integrations.MMTopDown
 {
     public class EnhancedLevelManager : LevelManager
     {
+
+        [Header("Initial State Of Player Spawning")]
+        [SerializeField]
+        private bool m_SpawnActivated = true;
+
         [Header("Before Player Spawning")]
         [SerializeField]
         private List<GameObject> m_PrefabsToSpawnBeforePlayerSpawning;
@@ -148,6 +153,75 @@ namespace SilverPillar.Integrations.MMTopDown
                 }
 
                 Instantiate(prefab);
+            }
+        }
+
+
+        /// <summary>
+        /// Instantiate playable characters based on the ones specified in the PlayerPrefabs list in the LevelManager's inspector.
+        /// </summary>
+        protected override void InstantiatePlayableCharacters()
+        {
+            _initialSpawnPointPosition = (InitialSpawnPoint == null) ? Vector3.zero : InitialSpawnPoint.transform.position;
+
+            Players = new List<Character>();
+
+            if (GameManager.Instance.PersistentCharacter != null)
+            {
+                Players.Add(GameManager.Instance.PersistentCharacter);
+                return;
+            }
+
+            // we check if there's a stored character in the game manager we should instantiate
+            if (GameManager.Instance.StoredCharacter != null)
+            {
+                Character newPlayer = Instantiate(GameManager.Instance.StoredCharacter, _initialSpawnPointPosition, Quaternion.identity);
+                newPlayer.name = GameManager.Instance.StoredCharacter.name;
+
+                if (!m_SpawnActivated)
+                {
+                    newPlayer.gameObject.SetActive(false);
+                }
+
+                Players.Add(newPlayer);
+                return;
+            }
+
+            if ((SceneCharacters != null) && (SceneCharacters.Count > 0))
+            {
+                foreach (Character character in SceneCharacters)
+                {
+                    if (!m_SpawnActivated)
+                    {
+                        character.gameObject.SetActive(false);
+                    }
+                    Players.Add(character);
+                }
+                return;
+            }
+
+            if (PlayerPrefabs == null) { return; }
+
+            // player instantiation
+            if (PlayerPrefabs.Length != 0)
+            {
+                foreach (Character playerPrefab in PlayerPrefabs)
+                {
+                    Character newPlayer = Instantiate(playerPrefab, _initialSpawnPointPosition, Quaternion.identity);
+                    newPlayer.name = playerPrefab.name;
+
+                    if (!m_SpawnActivated)
+                    {
+                        newPlayer.gameObject.SetActive(false);
+                    }
+
+                    Players.Add(newPlayer);
+
+                    if (playerPrefab.CharacterType != Character.CharacterTypes.Player)
+                    {
+                        Debug.LogWarning("LevelManager : The Character you've set in the LevelManager isn't a Player, which means it's probably not going to move. You can change that in the Character component of your prefab.");
+                    }
+                }
             }
         }
     }

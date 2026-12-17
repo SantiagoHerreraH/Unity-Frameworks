@@ -3,8 +3,8 @@ using Edgar.Unity;
 
 namespace SilverPillar.Integrations.Edgar
 {
-    [CreateAssetMenu(menuName = "SilverPillar/Integrations/Edgar/Set Layer Post-process", fileName = "SetLayerPostProcess")]
-    public class SetLayerPostProcess : DungeonGeneratorPostProcessingGrid2D
+    [CreateAssetMenu(menuName = "SilverPillar/Integrations/Edgar/2D/SetLayerPostProcess2D", fileName = "SetLayerPostProcess2D")]
+    public class SetLayerPostProcess2D : DungeonGeneratorPostProcessingGrid2D
     {
         [SerializeField, Tooltip("The name of the Layer you want to assign to the generated level.")]
         private string m_TargetLayerName = "Default";

@@ -715,7 +715,10 @@ namespace SilverPillar.Integrations.MMTopDown
         public override void ResetAbility()
         {
             base.ResetAbility();
-            TryThrow();
+            if (m_Carrying)
+            {
+                TryThrow();
+            }
             if (_animator != null)
             {
                 MMAnimatorExtensions.UpdateAnimatorBool(_animator, m_GrabbingAnimationParameterName, false);

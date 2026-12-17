@@ -94,7 +94,7 @@ namespace SilverPillar.Core
         private List<GameObject> m_GameObjects;
         private GameObject m_CurrentGameObject;
 
-        [SerializeField, Tooltip("-1 means no default selection")]
+        [SerializeField, Min(-1), Tooltip("-1 means no default selection")]
         private int m_DefaultSelection = -1;
 
 

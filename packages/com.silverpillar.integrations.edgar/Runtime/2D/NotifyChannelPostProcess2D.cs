@@ -6,8 +6,8 @@ using SilverPillar.Notifier;
 
 namespace SilverPillar.Integrations.Edgar
 {
-    [CreateAssetMenu(menuName = "SilverPillar/Integrations/Edgar/NotifyChannelPostProcess", fileName = "NotifyChannelPostProcess")]
-    public class NotifyChannelPostProcess : DungeonGeneratorPostProcessingGrid2D
+    [CreateAssetMenu(menuName = "SilverPillar/Integrations/Edgar/2D/NotifyChannelPostProcess2D", fileName = "NotifyChannelPostProcess2D")]
+    public class NotifyChannelPostProcess2D : DungeonGeneratorPostProcessingGrid2D
     {
         [SerializeField]
         private Channel m_ChannelToNotify;

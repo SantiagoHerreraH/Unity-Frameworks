@@ -1,0 +1,17 @@
+{
+  "name": "com.silverpillar.minimap",
+  "version": "1.0.0",
+  "displayName": "SilverPillar Minimap",
+  "description": "Data-driven uGUI minimap for procedural and authored 3D levels.",
+  "unity": "2021.3",
+  "dependencies": {
+    "com.unity.ugui": "1.0.0"
+  },
+  "samples": [
+    {
+      "displayName": "Standalone runtime layout demo",
+      "description": "Runtime-generated sample data, no Edgar or physics required.",
+      "path": "Samples~/Standalone Demo"
+    }
+  ]
+}
