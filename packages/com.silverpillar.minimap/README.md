@@ -3,29 +3,29 @@
 
 A data-driven, world-XZ, uGUI minimap framework. The minimap uses custom `MaskableGraphic` meshes, not a second camera or a RenderTexture of the scene.
 
-**Target:** Unity 2021.3 LTS or later with Unity UI (uGUI). No Odin, URP, HDRP, NavMesh or third-party dependency is required by the core. The separately installable Edgar adapter requires an existing installation of the full Edgar asset exposing assembly `Edgar.Unity`. It targets the Grid3D APIs in the supplied EdgarRuntime.zip. It does not import, modify or redistribute Edgar.
+**Target:** Unity 2021.3 LTS or later with Unity UI (uGUI), your existing SilverPillar.Core assembly (including `SingletonComponent<T>`), and Odin Inspector/Serialization. The core is independent of Edgar, URP, HDRP and NavMesh. Install compatible versions of SilverPillar.Core and Odin before importing the core package; no version of these dependencies was guessed in the package manifest. The separately installable Edgar adapter requires an existing installation of the full Edgar asset exposing assembly `Edgar.Unity`. It targets the Grid3D APIs in the supplied EdgarRuntime.zip. It does not import, modify or redistribute Edgar.
 
 ## 1. Install
 
 Extract this archive first. It contains two separate local UPM packages:
 
 - `Core/` — `com.silverpillar.minimap`
-- `Edgar.Grid3D/` — `com.silverpillar.minimap.edgar-grid3d`
+- `Edgar.Grid3D/` — `com.silverpillar.minimap.edgar.grid3d`
 
 **Recommended:** in Unity open Window > Package Manager > + > Add package from disk, select `Core/package.json`. If you want Edgar support, install Edgar in your game project first, then add `Edgar.Grid3D/package.json`. Keep both extracted folders at stable locations. The optional package references the installed `Edgar.Unity` assembly, not a guessed UPM package name.
 
 **Alternative:** copy Core/Runtime and Core/Editor into your game's Assets/SilverPillar/Minimap/Core. Copy Edgar.Grid3D/Runtime into a separate integration folder only when Edgar is installed. Do not copy the same assembly into Assets and also install its UPM package. Tests are optional. If copying from Assets rather than using UPM, retain the .asmdef files.
 
-If incorporating into your own SilverPillar framework, the existing assembly references are `SilverPillar.Minimap`, `SilverPillar.Minimap.Edgar.Grid3D` (optional), and `Unity.ugui`. A downstream assembly must reference the framework assembly it consumes.
+The assembly references are `SilverPillar.Minimap`, `SilverPillar.Minimap.Edgar.Grid3D` (optional), `SilverPillar.Core` and `Unity.ugui`. Odin uses the installed Sirenix assemblies; if they are configured to require explicit precompiled assembly references in your project, configure those references in the relevant asmdefs. A downstream assembly must reference the framework assembly it consumes.
 
 ## 2. First setup with Edgar Grid3D
 
 1. Open a scene containing your existing `DungeonGeneratorGrid3D`.
 2. GameObject > SilverPillar > Minimap > Create minimap. This creates a controller and UI Canvas/view if needed. The generated view is a rectangular, top-right minimap. For a circle, set the view's Clip Shape to Circle before entering play; use a square root and customize its background image independently. The mask is created at runtime.
-3. On the controller, assign your player Transform. You may instead call `controller.SetPlayer(playerTransform)` after a player is spawned. Do not enable Build Provider On Start for the Edgar path.
-4. Add `EdgarGrid3DMinimapAdapter` to **the same GameObject** as the Edgar generator. Assign the controller. Ensure Edgar's Disable Custom Post Processing is false. Place the adapter **last** among custom post-processing components that change room/door transforms. No RoomDefinition component or manually drawn footprint is required for Edgar's normal room/corridor prefabs.
-5. Play or trigger your usual Generate / GenerateCoroutine pipeline. Edgar invokes the adapter automatically. Walk into a room to reveal it and discover connected rooms. Set the view orientation to Player Up if preferred.
-6. If desired, select the controller or an existing MinimapView and choose GameObject > SilverPillar > Minimap > Create fullscreen map. Both views share exploration, geometry data, fog textures and player state, but have independent shown floor, pan, zoom and rotation. Fullscreen view defaults to fitting its floor and enables scroll/drag; add an EventSystem with the input module you actually use if your scene lacks one. Add your own open/close UI or call `SetVisible(bool)`.
+3. Leave the controller free of scene focus references. Add `MinimapFocus` to the runtime-spawned player (or any other focusable prefab), enable Focus This On Enable, and configure its icon, tint and size. Alternatively, call `controller.SetFocus(focusTransform)` when spawning. Do not enable Build Provider On Start for the Edgar path.
+4. Add `EdgarGrid3DMinimapAdapter` to **the same GameObject** as the Edgar generator. Leave the adapter controller reference empty to use the singleton automatically (or retain an explicit reference for an existing integration). Ensure Edgar's Disable Custom Post Processing is false. Place the adapter **last** among custom post-processing components that change room/door transforms. No RoomDefinition component or manually drawn footprint is required for Edgar's normal room/corridor prefabs.
+5. Play or trigger your usual Generate / GenerateCoroutine pipeline. Edgar invokes the adapter automatically. Walk into a room to reveal it and discover connected rooms. Set the view orientation to Focus Up if preferred.
+6. If desired, select the controller or an existing MinimapView and choose GameObject > SilverPillar > Minimap > Create fullscreen map. Both views share exploration, geometry data, fog textures and focus state, but have independent shown floor, pan, zoom and rotation. Fullscreen view defaults to fitting its floor and enables scroll/drag; add an EventSystem with the input module you actually use if your scene lacks one. Add your own open/close UI or call `SetVisible(bool)`.
 
 If generating manually, clear the controller before starting asynchronous regeneration when you do not want the previous map displayed. Edgar clears its old level before generating the new one; its current API exposes no generator-failed/completed event. The automatic integration publishes when its post-processing Run callback executes.
 
@@ -121,23 +121,39 @@ layout.Rooms.Add(new MinimapRoomData
     MaxY = 3f
 });
 controller.SetLayout(layout);
-controller.SetPlayer(playerTransform);
+controller.SetFocus(focusTransform);
 ```
 
-Use a unique integer RoomID across **all** floors, unique DoorID, a stable layout key and seed. Supply the actual Y interval for each room. For door data set RoomA/RoomB, AStart/AEnd/BStart/BEnd. Door records automatically create bidirectional exploration adjacency; ConnectedRoomIDs additionally support logical links without doors. Directed traversal rules belong to the dungeon engine. Polygons may be clockwise or counterclockwise, convex or concave; no holes or self intersections. Inner holes/complex levels can be represented as multiple simple polygons with separate IDs and connections. Top-down map projection assumes world Y is up.
+Use a unique **non-negative** integer RoomID across all floors (negative IDs are reserved for NoRoom), unique DoorID, a stable layout key and seed. Supply the actual Y interval for each room. For door data set RoomA/RoomB, AStart/AEnd/BStart/BEnd. Door records automatically create bidirectional exploration adjacency; ConnectedRoomIDs additionally support logical links without doors. Directed traversal rules belong to the dungeon engine. Polygons may be clockwise or counterclockwise, convex or concave; no holes or self intersections. Inner holes/complex levels can be represented as multiple simple polygons with separate IDs and connections. Top-down map projection assumes world Y is up.
 
-Authored or modular independent generator: add `MinimapRoomDefinition` to each room, assign unique IDs, polygon points, Y bounds, connections and floor IDs; optional `MinimapDoorDefinition` provides doors. Add `MinimapSceneLayoutProvider` to a parent, assign controller and room root, then call Publish after your procedural rooms are instantiated. For static scenes assign provider on the controller and enable Build Provider On Start. Do not give many prefab instances the same manually authored RoomID; your generator should assign stable unique IDs first.
+Authored or modular independent generator: add `MinimapRoomDefinition` to each room, assign unique IDs, polygon points, Y bounds, connections and floor IDs; optional `MinimapDoorDefinition` provides doors. Add `MinimapSceneLayoutProvider` to a parent, assign the room root (the controller is optional; the ready singleton is used by default), then call Publish after your procedural rooms are instantiated. For static scenes assign the Odin-serialized IMinimapLayoutProvider on the controller and enable Build Provider On Start. You can also call SetLayoutProvider(provider) in code. The provider should already be available when Start runs. Do not give many prefab instances the same manually authored RoomID; your generator should assign stable unique IDs first.
 
-The included UPM sample "Standalone runtime layout demo" can be imported from Package Manager > SilverPillar Minimap > Samples. Create an empty GameObject and add MinimapDemoLayout, assign the controller and any player transform. Play and move the player through world X/Z points (2,2), (7,3), (11,2); set world Y to 5 at X/Z (11,2) to try the other floor. Add marker components to arbitrary objects in these rooms. No Edgar needed. When copying packages into Assets, manually copy the Samples~/Standalone Demo script to an ordinary Assets folder if desired.
+The included UPM sample "Standalone runtime layout demo" can be imported from Package Manager > SilverPillar Minimap > Samples. Create an empty GameObject and add MinimapDemoLayout, assign the optional Focus transform or put MinimapFocus on the test entity (no controller assignment necessary). Play and move the focus through world X/Z points (2,2), (7,3), (11,2); set world Y to 5 at X/Z (11,2) to try the other floor. Add marker components to arbitrary objects in these rooms. No Edgar needed. When copying packages into Assets, manually copy the Samples~/Standalone Demo script to an ordinary Assets folder if desired.
 
 ## 5. Runtime API and integration examples
+
+### Runtime focus
+
+Attach `MinimapFocus` to your spawned prefab. The default `Focus This On Enable` registers it automatically. Disable that option to make the object focusable only when you call `FocusThis()` yourself (e.g. a spectating or character-switching feature).
+
+```csharp
+focusComponent.FocusThis();
+// Or choose a target explicitly:
+controller.SetFocus(spawnedObject.transform);
+controller.SetFocus(null); // clears the current focus
+focusComponent.SetAppearance(icon, color, new Vector2(24, 24));
+```
+
+The singleton's `ActiveController` is a lifecycle-ready reference to the same controller, not a second singleton. Views and focus objects work when instantiated before or after it, without a repeated scene search. The latest pending request wins if several objects request focus before initialization. Disabling an old focus cannot clear a different current focus. Disabling the current focus clears it. Views use the current component's icon, tint and size; a Transform without a MinimapFocus component uses the default arrow and style color. An ordinary marker targeting the same Transform is suppressed while it is the active focus, so the view does not draw two icons. When no focus has been created, the map layout can still be displayed and explored manually.
+
+`FocusRoomID` is an int. `MinimapController.NoRoom` is -1; all negative room IDs normalize to that sentinel. Negative FloorIDs remain valid. If no room is found the last selected focus floor is retained until a different valid room/floor is selected.
 
 ### Event-driven room tracking (preferred if your game already tracks rooms)
 
 ```csharp
 controller.SetAutomaticTracking(false);
-controller.SetPlayerRoom(generatedRoomID);
-// Or adapter.SetPlayerRoom(edgarRoomInstance);
+controller.SetFocusRoom(generatedRoomID);
+// Or adapter.SetFocusRoom(edgarRoomInstance);
 // Or room relay's Enter() method (initialized by adapter).
 ```
 
@@ -158,7 +174,7 @@ Hidden doors prevent automatic discovery through that link when Respect Hidden D
 
 ### Area fog (optional)
 
-In MinimapController enable Use Fine Fog before building the layout, choose world units per pixel, max texture dimension, and reveal radius. Each floor has its own persistent alpha texture. The player reveals pixels around their position; manual API:
+In MinimapController enable Use Fine Fog before building the layout, choose world units per pixel, max texture dimension, and reveal radius. Each floor has its own persistent alpha texture. The focus reveals pixels around its position; manual API:
 
 ```csharp
 controller.RevealArea(floorID, worldPosition, radius);
@@ -168,11 +184,11 @@ This overlays an explored room's polygon fill with the fog color; room visibilit
 
 ### Markers
 
-Add MinimapMarker to enemies, objectives, loot, exits, or another player object. Assign icon Sprite, size, color, priority, visibility mode, floor mode, update rate and optional controller. Null icon produces a simple colored square. Assign explicit controller in scenes with multiple independent controller instances; an unassigned marker is eligible for all views/controllers, and normal automatic floor determination requires the marker to be inside valid room bounds. To see a marker outside, use Explicit floor or AllFloors.
+Add MinimapMarker to enemies, objectives, loot, exits, or another player object. Assign icon Sprite, size, color, priority, visibility mode, floor mode and update rate. Null icon produces a simple colored square. Markers use the ready singleton automatically; the existing SetController method remains available for explicitly routed integrations. Normal automatic floor determination requires the marker to be inside valid room bounds. To see a marker outside, use Explicit floor or AllFloors.
 
 - Always / ManuallyControlled: honor SetVisible regardless of room exploration.
 - WhenRoomDiscovered / WhenRoomExplored: gate icon by state.
-- WhenWithinRange: 3D distance to the tracked player, still subject to the marker's floor policy.
+- WhenWithinRange: 3D distance to the tracked focus, still subject to the marker's floor policy.
 - Static markers cache world transform and room; call NotifyChanged after moving them or changing inspector-style properties by code.
 - Dynamic markers sample at Updates Per Second (0 means every view tick). Position snapshots are reprojected each frame as the map itself pans.
 - Icons stay a constant UI size through zoom. Follow Rotation rotates by target yaw plus map orientation. Clamp To Edge projects onto the view boundary while preserving direction.
@@ -184,9 +200,9 @@ Add MinimapMarker to enemies, objectives, loot, exits, or another player object.
 ```csharp
 view.SetVisible(false);             // retains mesh cache and pool
 view.SetVisible(true);
-view.SetOrientation(MinimapOrientation.PlayerUp);
-view.SetFollowPlayer(true);
-view.SetFollowPlayerFloor(true);
+view.SetOrientation(MinimapOrientation.FocusUp);
+view.SetFollowFocus(true);
+view.SetFollowFocusFloor(true);
 view.SetDisplayedFloor(2);
 view.NextFloor();
 view.PreviousFloor();
@@ -196,7 +212,7 @@ view.SetZoom(1.5f);
 view.ZoomBy(1.2f);
 ```
 
-SetDisplayedFloor disables automatic floor following for that view only. SetCenter and FitFloor disable player following; SetFollowPlayer(true) resumes it. Automatic follow will center only on the player's floor. FitFloor uses configured zoom bounds, so increase those bounds if a large/small map cannot fit. A floor change builds its meshes lazily the first time, then reuses them until the layout/style changes. Closing via SetVisible hides the viewport and stops marker projection; disabling the whole GameObject releases view resources. The view auto-creates its internal hierarchy/mask when entering play. If providing an existing viewport, use a centered child RectTransform and appropriate clip shape, not the HUD root; circular viewport is intended to be square. You can provide a custom north label RectTransform, with center anchors, or use the generated N label.
+SetDisplayedFloor disables automatic floor following for that view only. SetCenter and FitFloor disable focus following; SetFollowFocus(true) resumes it. Automatic follow will center only on the focus's floor. FitFloor uses configured zoom bounds, so increase those bounds if a large/small map cannot fit. A floor change builds its meshes lazily the first time, then reuses them until the layout/style changes. Closing via SetVisible hides the viewport and stops marker projection; disabling the whole GameObject releases view resources. The view auto-creates its internal hierarchy/mask when entering play. If providing an existing viewport, use a centered child RectTransform and appropriate clip shape, not the HUD root; circular viewport is intended to be square. You can provide a custom north label RectTransform, with center anchors, or use the generated N label.
 
 ### Saving and restoring
 
@@ -211,7 +227,13 @@ The state includes visibility, door state and fine-fog revealed texels. A determ
 
 ### Events
 
-MinimapController: LayoutChanged, RoomChanged(int), DoorChanged(int), PlayerRoomChanged(int?), PlayerFloorChanged(int), ExplorationReset. MinimapView: DisplayedFloorChanged(int). Use subscriptions for your UI text, floor selectors, and gameplay hooks.
+MinimapController events are serialized UnityEvents: LayoutChanged, RoomChanged(int), DoorChanged(int), FocusChanged(Transform), FocusAppearanceChanged, FocusRoomChanged(int), FocusFloorChanged(int), ExplorationReset. Use AddListener/RemoveListener for runtime consumers or wire persistent listeners in the Inspector. MinimapView's DisplayedFloorChanged(int) and the static ActiveControllerChanged(MinimapController) availability notification remain C# events. Old player-named method aliases are retained for existing game code and persistent method bindings; new code should use Focus names. Code listening to the old controller C# events must migrate to UnityEvent.AddListener/RemoveListener.
+
+```csharp
+controller.FocusRoomChanged.AddListener(OnFocusRoomChanged);
+// On teardown:
+controller.FocusRoomChanged.RemoveListener(OnFocusRoomChanged);
+```
 
 ## 6. Implementation / performance
 
@@ -219,7 +241,7 @@ MinimapController: LayoutChanged, RoomChanged(int), DoorChanged(int), PlayerRoom
 - `MinimapRuntimeLayout`: validates simple polygons, removes duplicate/collinear vertices, triangulates concave footprints once, indexes rooms and graph adjacency, builds stable signature and spatial lookup.
 - `MinimapController` / `MinimapExplorationData`: authoritative room, door, floor and persisted exploration state.
 - `MinimapRenderer` / `MinimapMeshGraphic`: spatially ordered chunks per floor and four rendering layers (fill, optional fog, wall, door). Floor chunks stay cached while the view is bound. Layer order prevents a wall in a neighboring chunk covering a door. UI graphics use CanvasRenderer and shared default UI material. No per-room GameObjects and no secondary scene camera.
-- `MinimapView`: independent map transform, rectangular or circular stencil mask, player arrow, compass, full-map controls, optional nested geometry Canvas. Enable Isolate Geometry Canvas only after profiling; extra canvases may trade rebuild cost for batches.
+- `MinimapView`: independent map transform, rectangular or circular stencil mask, focus icon/arrow, compass, full-map controls, optional nested geometry Canvas. Enable Isolate Geometry Canvas only after profiling; extra canvases may trade rebuild cost for batches.
 - `MinimapMarkerSystem`: centralized updates, pooling, priority sorting and projection. Each open view keeps its own projection and world-position sample cache.
 - `MinimapFogFloor`: optional low-resolution alpha mask per floor, independent of geometry tessellation.
 - `MinimapStyle`: create via Assets > Create > SilverPillar > Minimap > Style; colors, wall/door widths, visibility rules.
@@ -228,12 +250,13 @@ No geometry triangulation occurs per frame; movement and zoom change the shared 
 
 ## 7. Validation and limitations
 
-Included edit-mode NUnit regression tests:
+Included Edit Mode NUnit regression tests and Play Mode lifecycle tests:
 - Core: concave/CW/CCW triangulation, cleanup, invalid polygon, overlapping floors, hidden-door discovery, save fingerprint and round-trip, preservation of old valid layout when new layout is invalid, orientation math.
+- Focus regression tests: late/early registration, swapping, integer room events, negative floor IDs, focus appearance, view binding and singleton replacement, auto-focus flag, despawn ownership.
 - Edgar adapter: rotated/translated outline and exact single-tile doorway conversion for all four directions.
 
-For packages, list the desired package name(s) in your project's manifest.json testables array and install Unity Test Framework; open Window > General > Test Runner > EditMode. For Assets installation, copy the corresponding Tests/Editor folder along with its test asmdef. Run both test assemblies in your actual Unity project.
+For packages, list the desired package name(s) in your project's manifest.json testables array and install Unity Test Framework; open Window > General > Test Runner > EditMode and PlayMode. For Assets installation, copy the corresponding Tests/Editor and Tests/PlayMode folders along with their test asmdefs. Run both test assemblies in your actual Unity project.
 
-**Verification status:** the source was inspected against the supplied EdgarRuntime.zip; this environment does not contain Unity, the full Edgar solver DLL, or a C# compiler, so no Unity compilation, rendering, play-mode tests, or profiler measurements have been performed. Included tests are intended for execution in your project. Manual smoke test: generate at least two seeds, test centering and rotated/non-rectangular templates, one-cell and multi-cell door spans, corridors, stairs, room reveal, marker spawn/despawn, pan/zoom/rotation, circular and rectangular masks, fullscreen and minimap sharing state, hiding/reopening views, regeneration, and save/restore. Rebuild and compare with actual room geometry for any non-standard custom post-processing that changes transforms.
+**Verification status:** the revised package was compared against the original framework and the supplied Edgar Grid3D source. This environment does not contain Unity, the full Edgar solver DLL, SilverPillar.Core/Odin assemblies, or a C# compiler. Unity compilation, serialization behaviour of the external singleton base, rendering, Edit/Play Mode tests and profiler measurements have not been executed. The revision assumes your singleton base calls the supplied OnAwake/OnShutdown hooks and supports Odin serialization as in your modified controller. Included tests are intended for execution in your project. Manual smoke test: generate at least two seeds, test centering and rotated/non-rectangular templates, one-cell and multi-cell door spans, corridors, stairs, room reveal, marker spawn/despawn, pan/zoom/rotation, circular and rectangular masks, fullscreen and minimap sharing state, hiding/reopening views, regeneration, and save/restore. Rebuild and compare with actual room geometry for any non-standard custom post-processing that changes transforms.
 
-This is a runtime framework, not a complete pre-authored scene or game HUD. Style and marker sprites are configurable; dedicated art is not bundled.
+Existing script GUIDs and package names were preserved. Reassign an old Unity-serialized layout provider in Odin if it did not migrate automatically; view follow settings have FormerlySerializedAs attributes. Move any old per-view player sprite/size settings to the appropriate MinimapFocus prefab. This is a runtime framework, not a complete pre-authored scene or game HUD. Style and marker sprites are configurable; dedicated art is not bundled.

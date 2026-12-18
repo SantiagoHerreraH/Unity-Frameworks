@@ -1,1 +1,9 @@
-{"name":"SilverPillar.Minimap","rootNamespace":"SilverPillar.Minimap","references":["Unity.ugui"],"autoReferenced":true}
+{
+    "name": "SilverPillar.Minimap",
+    "rootNamespace": "SilverPillar.Minimap",
+    "references": [
+        "Unity.ugui",
+        "SilverPillar.Core"
+    ],
+    "autoReferenced": true
+}

@@ -1,1 +1,9 @@
-{"name":"SilverPillar.Minimap.Edgar.Grid3D","references":["SilverPillar.Minimap","Edgar.Unity"],"autoReferenced":true}
+{
+    "name": "SilverPillar.Minimap.Edgar.Grid3D",
+    "references": [
+        "SilverPillar.Minimap",
+        "Edgar.Unity",
+        "SilverPillar.Core"
+    ],
+    "autoReferenced": true
+}

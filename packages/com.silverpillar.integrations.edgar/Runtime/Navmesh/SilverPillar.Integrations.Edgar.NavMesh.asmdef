@@ -1,0 +1,26 @@
+{
+  "name": "SilverPillar.Integrations.Edgar.NavMesh",
+  "rootNamespace": "SilverPillar.Integrations.Edgar",
+  "references": [
+    "Edgar.Unity",
+    "Unity.AI.Navigation",
+    "SilverPillar.Core"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "UNITY_AI_NAVIGATION"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ai.navigation",
+      "expression": "1.0.0",
+      "define": "UNITY_AI_NAVIGATION"
+    }
+  ],
+  "noEngineReferences": false
+}

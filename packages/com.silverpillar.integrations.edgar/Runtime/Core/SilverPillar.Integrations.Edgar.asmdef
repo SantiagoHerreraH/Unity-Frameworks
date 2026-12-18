@@ -3,7 +3,6 @@
   "rootNamespace": "SilverPillar.Integratioins.Edgar",
   "references": [
     "SilverPillar.Core",
-    "SilverPillar.Notifier",
     "Edgar.Unity"
   ],
   "includePlatforms": [],
@@ -13,10 +12,6 @@
   "precompiledReferences": [],
   "autoReferenced": true,
   "defineConstraints": [],
-  "versionDefines": [{
-    "name": "com.silverpillar.notifier",
-    "expression": "1.0.0",
-    "define": "SILVERPILLAR_NOTIFIER"
-  }],
+  "versionDefines": [],
   "noEngineReferences": false
 }

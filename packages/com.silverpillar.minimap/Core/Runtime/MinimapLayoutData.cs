@@ -4,10 +4,32 @@ using UnityEngine;
 
 namespace SilverPillar.Minimap
 {
-    public enum MinimapRoomVisibility { Hidden, Discovered, Explored }
-    public enum MinimapRoomType { Normal, Corridor, Entrance, Exit, Combat, Boss, Treasure, Secret, Stairs, Custom }
-    public enum MinimapDoorState { Open, Closed, Locked, Hidden }
-
+    public enum MinimapRoomVisibility
+    {
+        Hidden,
+        Discovered,
+        Explored
+    }
+    public enum MinimapRoomType
+    {
+        Normal,
+        Corridor,
+        Entrance,
+        Exit,
+        Combat,
+        Boss,
+        Treasure,
+        Secret,
+        Stairs,
+        Custom
+    }
+    public enum MinimapDoorState
+    {
+        Open,
+        Closed,
+        Locked,
+        Hidden
+    }
     [Serializable]
     public sealed class MinimapRoomData
     {
@@ -24,7 +46,6 @@ namespace SilverPillar.Minimap
         public MinimapRoomVisibility InitialVisibility;
         public Transform Source;
     }
-
     [Serializable]
     public sealed class MinimapDoorData
     {
@@ -35,7 +56,6 @@ namespace SilverPillar.Minimap
         public Vector2 AStart, AEnd, BStart, BEnd;
         public MinimapDoorState InitialState = MinimapDoorState.Open;
     }
-
     [Serializable]
     public sealed class MinimapLayoutData
     {
@@ -44,12 +64,10 @@ namespace SilverPillar.Minimap
         public List<MinimapRoomData> Rooms = new List<MinimapRoomData>();
         public List<MinimapDoorData> Doors = new List<MinimapDoorData>();
     }
-
     public interface IMinimapLayoutProvider
     {
         MinimapLayoutData BuildLayout();
     }
-
     public static class MinimapCoordinates
     {
         public static Vector2 Project(Vector3 world) => new Vector2(world.x, world.z);

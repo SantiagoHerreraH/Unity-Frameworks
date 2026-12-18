@@ -1,1 +1,12 @@
-{"name":"SilverPillar.Minimap.Editor","references":["SilverPillar.Minimap","Unity.ugui"],"includePlatforms":["Editor"],"autoReferenced":true}
+{
+    "name": "SilverPillar.Minimap.Editor",
+    "references": [
+        "SilverPillar.Minimap",
+        "Unity.ugui",
+        "SilverPillar.Core"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": true
+}

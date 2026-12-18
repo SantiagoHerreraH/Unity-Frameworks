@@ -6,6 +6,6 @@ namespace SilverPillar.Minimap
     [DisallowMultipleComponent]
     public sealed class MinimapDoorMetadata : MonoBehaviour
     {
-        public MinimapDoorState InitialState=MinimapDoorState.Open;
+        public MinimapDoorState InitialState = MinimapDoorState.Open;
     }
 }

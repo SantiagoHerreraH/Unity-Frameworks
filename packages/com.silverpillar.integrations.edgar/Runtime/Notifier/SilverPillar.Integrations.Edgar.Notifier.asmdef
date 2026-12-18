@@ -1,0 +1,32 @@
+{
+  "name": "SilverPillar.Integrations.Edgar.Notifier",
+  "rootNamespace": "SilverPillar.Integrations.Edgar",
+  "references": [
+    "Edgar.Unity",
+    "SilverPillar.Core",
+    "SilverPillar.Notifier"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "UNITY_AI_NAVIGATION",
+    "SILVERPILLAR_NOTIFIER"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ai.navigation",
+      "expression": "1.0.0",
+      "define": "UNITY_AI_NAVIGATION"
+    },
+    {
+    "name": "com.silverpillar.notifier",
+    "expression": "1.0.0",
+    "define": "SILVERPILLAR_NOTIFIER"
+    } 
+  ],
+  "noEngineReferences": false
+}
