@@ -1,7 +1,9 @@
+using System;
 using UnityEngine;
 
 namespace SilverPillar.Core
 {
+    [Serializable]
     public class ActionTimelineChoosingOption : ChoosingOption<ActionTimeline>
     {
         public override bool Initialize(GameObject gameObj)
@@ -9,9 +11,9 @@ namespace SilverPillar.Core
             return Value.SetGameObject(gameObj);
         }
 
-        protected override ActionTimeline Clone(ActionTimeline value)
+        public override ChoosingOption<ActionTimeline> Clone()
         {
-            return value.Clone() as ActionTimeline;
+            return new ActionTimelineChoosingOption { Value = this.Value.Clone() as ActionTimeline };
         }
     }
 }

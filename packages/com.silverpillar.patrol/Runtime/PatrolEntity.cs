@@ -27,7 +27,7 @@ namespace SilverPillar.Patrol
         public enum HowToGetPatrolPath
         {
             SetExplicitTransformReferences,
-            SearchPatrolRootsThatMeetConditions,
+            SearchPatrolRootsThatMeetCriteria,
             Both
         }
 
@@ -53,6 +53,11 @@ namespace SilverPillar.Patrol
             OnEnable
         }
 
+        public enum HowToChoosePatrolRoots
+        {
+            FulfillCondition,
+            SortAndChooseFirstN
+        }
 
         [Title("Where To Start")]
         [SerializeField]
@@ -83,16 +88,37 @@ namespace SilverPillar.Patrol
         [SerializeField]
         private HowToGetPatrolPath m_HowToGetPatrolPath;
 
-        private bool m_ShowPatrolPointsInOrder => m_HowToGetPatrolPath != HowToGetPatrolPath.SearchPatrolRootsThatMeetConditions;
+        private bool m_ShowPatrolPointsInOrder => m_HowToGetPatrolPath != HowToGetPatrolPath.SearchPatrolRootsThatMeetCriteria;
 
         [SerializeField, ShowIf(nameof(m_ShowPatrolPointsInOrder))]
         private List<Transform> m_PatrolPointsInOrder;
 
         [InfoBox("In a patrol point search, the order of the patrol points starting from the first root that meets the condition is depth first search from the top child to the bottom child.")]
-        [OdinSerialize, ShowInInspector, Tooltip("If null, no condition"), ShowIf(nameof(m_HowToGetPatrolPath), HowToGetPatrolPath.SearchPatrolRootsThatMeetConditions)]
+
+        [SerializeField, ShowIf(nameof(m_UsesSearchedPatrolPaths))]
+        private HowToChoosePatrolRoots m_HowToChoosePatrolRoots;
+
+        private bool m_UsesSearchedPatrolPaths =>
+            m_HowToGetPatrolPath != HowToGetPatrolPath.SetExplicitTransformReferences;
+
+        private bool m_ShowCondition =>
+            m_HowToChoosePatrolRoots == HowToChoosePatrolRoots.FulfillCondition &&
+            m_UsesSearchedPatrolPaths;
+
+        [OdinSerialize, ShowIf(nameof(m_ShowCondition)), Tooltip("If null, no condition")]
         private IInteractionCondition m_ConditionThatPatrolRootsHaveToFulfill;
 
-        [OdinSerialize, ShowInInspector, Tooltip("One path per root. Leaving it null, zero and negative means there is no max number."), ShowIf(nameof(m_HowToGetPatrolPath), HowToGetPatrolPath.SearchPatrolRootsThatMeetConditions)]
+        private bool m_ShowScore =>
+            m_HowToChoosePatrolRoots == HowToChoosePatrolRoots.SortAndChooseFirstN &&
+            m_UsesSearchedPatrolPaths;
+
+        [SerializeField, ShowIf(nameof(m_ShowScore))]
+        private HowToOrderScores m_HowToOrderScores;
+
+        [OdinSerialize, ShowIf(nameof(m_ShowScore)), Tooltip("Score of each patrol root. If null, sorts by distance from this entity.")]
+        private ICachedInteractionScore m_ScoreToSortPatrolPoints;
+
+        [OdinSerialize, ShowInInspector, Tooltip("Maximum total number of paths, including an explicit path in Both mode. Null, zero or negative means unlimited."), ShowIf(nameof(m_UsesSearchedPatrolPaths))]
         private IntCachedScore m_MaxNumberOfPatrolPaths;
 
         public enum PatrolMovementType
@@ -137,8 +163,8 @@ namespace SilverPillar.Patrol
         private MovementMultiplierType m_MovementMultiplierType;
 
         [OdinSerialize, ShowInInspector, ShowIf(nameof(m_AutoMove))]
-        private ICachedScore m_MovementSpeed; 
-        
+        private ICachedScore m_MovementSpeed;
+
         [SerializeField, ShowIf(nameof(m_AutoMove))]
         private PatrolMovementDirectionType m_PatrolMovementDirectionType;
 
@@ -165,6 +191,7 @@ namespace SilverPillar.Patrol
         private ICachedScore m_RotationSpeed;
 
         private readonly List<List<Transform>> m_PatrolPaths = new();
+        private readonly List<(Transform Root, float SortScore, int RegistrationIndex)> m_ScoredPatrolRoots = new();
 
 
         private Rigidbody m_Rigidbody;
@@ -254,7 +281,7 @@ namespace SilverPillar.Patrol
                     BuildExplicitPatrolPath();
                     break;
 
-                case HowToGetPatrolPath.SearchPatrolRootsThatMeetConditions:
+                case HowToGetPatrolPath.SearchPatrolRootsThatMeetCriteria:
                     BuildSearchedPatrolPaths();
                     break;
                 case HowToGetPatrolPath.Both:
@@ -532,6 +559,7 @@ namespace SilverPillar.Patrol
             m_RotationSpeed?.SetGameObject(gameObject);
             m_ConditionThatPatrolRootsHaveToFulfill?.SetGameObject(gameObject);
             m_MaxNumberOfPatrolPaths?.SetGameObject(gameObject);
+            m_ScoreToSortPatrolPoints?.SetGameObject(gameObject);
         }
 
         private void BuildExplicitPatrolPath()
@@ -558,29 +586,114 @@ namespace SilverPillar.Patrol
 
             int maxNumberOfPaths = GetMaxNumberOfPatrolPaths();
 
+            if (maxNumberOfPaths > 0 && m_PatrolPaths.Count >= maxNumberOfPaths)
+                return;
+
+            switch (m_HowToChoosePatrolRoots)
+            {
+                case HowToChoosePatrolRoots.FulfillCondition:
+                    BuildConditionBasedPatrolPaths(maxNumberOfPaths);
+                    break;
+
+                case HowToChoosePatrolRoots.SortAndChooseFirstN:
+                    BuildScoreBasedPatrolPaths(maxNumberOfPaths);
+                    break;
+            }
+        }
+
+        private void BuildConditionBasedPatrolPaths(int maxNumberOfPaths)
+        {
             for (int i = 0; i < PatrolPoint.PatrolPoints.Count; i++)
             {
                 PatrolPoint patrolPoint = PatrolPoint.PatrolPoints[i];
 
-                if (patrolPoint == null)
-                    continue;
-
-                if (!patrolPoint.IsRoot)
+                if (patrolPoint == null || !patrolPoint.IsRoot)
                     continue;
 
                 if (m_ConditionThatPatrolRootsHaveToFulfill != null &&
                     !m_ConditionThatPatrolRootsHaveToFulfill.IsFulfilled(patrolPoint.gameObject))
                     continue;
 
-                List<Transform> path = new();
-                DepthFirstCollectPatrolPoints(patrolPoint.transform, path);
-
-                if (path.Count > 0)
-                    m_PatrolPaths.Add(path);
+                AddSearchedPatrolPath(patrolPoint.transform);
 
                 if (maxNumberOfPaths > 0 && m_PatrolPaths.Count >= maxNumberOfPaths)
                     break;
             }
+        }
+
+        private void BuildScoreBasedPatrolPaths(int maxNumberOfPaths)
+        {
+            m_ScoredPatrolRoots.Clear();
+
+            bool lowestToHighest = m_HowToOrderScores == HowToOrderScores.LowestToHighest;
+            Vector3 currentPosition = transform.position;
+            ICachedInteractionScore scoreCalculator = m_ScoreToSortPatrolPoints;
+
+            try
+            {
+                // Calculate each root's score only once, before sorting.
+                for (int i = 0; i < PatrolPoint.PatrolPoints.Count; i++)
+                {
+                    PatrolPoint patrolPoint = PatrolPoint.PatrolPoints[i];
+
+                    if (patrolPoint == null || !patrolPoint.IsRoot)
+                        continue;
+
+                    Transform root = patrolPoint.transform;
+
+                    float score = scoreCalculator != null
+                        ? scoreCalculator.CalculateScore(patrolPoint.gameObject)
+                        : (root.position - currentPosition).sqrMagnitude;
+
+                    if (float.IsNaN(score))
+                        continue;
+
+                    // Normalize descending scores so a single ascending comparer can be used.
+                    float sortScore = lowestToHighest ? score : -score;
+
+                    m_ScoredPatrolRoots.Add((root, sortScore, i));
+                }
+
+                m_ScoredPatrolRoots.Sort(CompareScoredPatrolRoots);
+
+                // Build only the selected paths, preserving depth-first order within each.
+                for (int i = 0; i < m_ScoredPatrolRoots.Count; i++)
+                {
+                    if (maxNumberOfPaths > 0 && m_PatrolPaths.Count >= maxNumberOfPaths)
+                        break;
+
+                    AddSearchedPatrolPath(m_ScoredPatrolRoots[i].Root);
+                }
+            }
+            finally
+            {
+                // Retain list capacity for subsequent rebuilds without retaining root references.
+                m_ScoredPatrolRoots.Clear();
+            }
+        }
+
+        private static int CompareScoredPatrolRoots(
+            (Transform Root, float SortScore, int RegistrationIndex) left,
+            (Transform Root, float SortScore, int RegistrationIndex) right)
+        {
+            int comparison = left.SortScore.CompareTo(right.SortScore);
+
+            // Preserve registration order when two roots have the same score.
+            return comparison != 0
+                ? comparison
+                : left.RegistrationIndex.CompareTo(right.RegistrationIndex);
+        }
+
+        private void AddSearchedPatrolPath(Transform root)
+        {
+            if (root == null)
+                return;
+
+            List<Transform> path = new();
+            DepthFirstCollectPatrolPoints(root, path);
+
+            if (path.Count > 0)
+                m_PatrolPaths.Add(path);
         }
 
         private int GetMaxNumberOfPatrolPaths()

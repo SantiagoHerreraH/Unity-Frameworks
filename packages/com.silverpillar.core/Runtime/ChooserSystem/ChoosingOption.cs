@@ -6,24 +6,13 @@ using UnityEngine;
 namespace SilverPillar.Core
 {
     [Serializable]
-    public class ChoosingOption<T>
+    public abstract class ChoosingOption<T>
     {
         [OdinSerialize, ShowInInspector]
         public T Value;
 
-        public virtual bool Initialize(GameObject gameObj)
-        {
-            return true;
-        }
+        public abstract bool Initialize(GameObject gameObj);
 
-        public virtual ChoosingOption<T> Clone()
-        {
-            return new ChoosingOption<T> { Value = Clone(Value) };
-        }
-
-        protected virtual  T Clone(T value)
-        {
-            return value;
-        }
+        public abstract ChoosingOption<T> Clone();
     }
 }

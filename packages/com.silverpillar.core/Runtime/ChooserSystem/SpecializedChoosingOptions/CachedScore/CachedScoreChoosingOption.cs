@@ -1,7 +1,9 @@
+using System;
 using UnityEngine;
 
 namespace SilverPillar.Core
 {
+    [Serializable]
     public class CachedScoreChoosingOption : ChoosingOption<ICachedScore>
     {
         public override bool Initialize(GameObject gameObj)
@@ -9,9 +11,9 @@ namespace SilverPillar.Core
             return Value.SetGameObject(gameObj);
         }
 
-        protected override ICachedScore Clone(ICachedScore value)
+        public override ChoosingOption<ICachedScore> Clone()
         {
-            return value.Clone();
+            return new CachedScoreChoosingOption { Value = this.Value.Clone() };
         }
     }
 }

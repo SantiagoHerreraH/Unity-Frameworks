@@ -5,6 +5,12 @@ using UnityEngine;
 
 namespace SilverPillar.Core
 {
+    public enum RandomType
+    {
+        RandomController,
+        UnityRandom
+    }
+
     [GlobalConfig("Assets/Resources/SilverPillar")]
     public class RandomController : GlobalConfig<RandomController>
     {
