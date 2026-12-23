@@ -12,8 +12,6 @@ namespace SilverPillar.Integrations.MMTopDown
         {
             CanAttackShortRange,
             CanAttackLongRange,
-            PreferShortRange,
-            PreferLongRange,
             IsPermittedShortRange,
             IsPermittedLongRange
         }
@@ -28,7 +26,7 @@ namespace SilverPillar.Integrations.MMTopDown
         private SelfType m_WhichCombatRangeType;
 
         [SerializeField, ShowIf(nameof(m_WhichCombatRangeType), SelfType.CustomGameObject)]
-        private CombatRangeType m_CombatRangeType;
+        private CombatRangeChooser m_CombatRangeType;
 
         [SerializeField]
         private RangeConditionType m_RangeConditionType;
@@ -44,7 +42,7 @@ namespace SilverPillar.Integrations.MMTopDown
             // Pre-cache component if tracking the host GameObject
             if (m_WhichCombatRangeType == SelfType.ThisGameObject)
             {
-                m_CombatRangeType = m_SelfGameObject.GetComponent<CombatRangeType>();
+                m_CombatRangeType = m_SelfGameObject.GetComponent<CombatRangeChooser>();
                 if (m_CombatRangeType == null)
                 {
                     Debug.LogError($"[{nameof(CombatRange_CachedCondition)}] CombatRangeType component missing on {gameObj.name}");
@@ -62,7 +60,7 @@ namespace SilverPillar.Integrations.MMTopDown
 
         public bool IsFulfilled()
         {
-            CombatRangeType targetComponent = GetCombatRangeComponent();
+            CombatRangeChooser targetComponent = GetCombatRangeComponent();
             if (targetComponent == null)
             {
                 return false;
@@ -74,10 +72,6 @@ namespace SilverPillar.Integrations.MMTopDown
                     return targetComponent.CanAttackShortRange();
                 case RangeConditionType.CanAttackLongRange:
                     return targetComponent.CanAttackLongRange();
-                case RangeConditionType.PreferShortRange:
-                    return targetComponent.PreferShortRange();
-                case RangeConditionType.PreferLongRange:
-                    return targetComponent.PreferLongRange();
                 case RangeConditionType.IsPermittedShortRange:
                     return targetComponent.IsPermittedToAttackShortRange();
                 case RangeConditionType.IsPermittedLongRange:
@@ -98,7 +92,7 @@ namespace SilverPillar.Integrations.MMTopDown
             };
         }
 
-        private CombatRangeType GetCombatRangeComponent()
+        private CombatRangeChooser GetCombatRangeComponent()
         {
             if (m_WhichCombatRangeType == SelfType.CustomGameObject)
             {
@@ -107,7 +101,7 @@ namespace SilverPillar.Integrations.MMTopDown
 
             if (m_CombatRangeType == null && m_SelfGameObject != null)
             {
-                m_CombatRangeType = m_SelfGameObject.GetComponent<CombatRangeType>();
+                m_CombatRangeType = m_SelfGameObject.GetComponent<CombatRangeChooser>();
             }
 
             return m_CombatRangeType;

@@ -919,6 +919,13 @@ namespace SilverPillar.Core
         [SerializeField]
         private TimerType m_TimerType = TimerType.Scaled;
 
+        [OdinSerialize, ShowInInspector, Tooltip("When duration is set, said value is forwarded to the duration values")]
+        private List<IValue<float>> m_DurationValues;
+
+        // Only values that were successfully bound to this timeline's GameObject.
+        [NonSerialized]
+        private List<IValue<float>> m_BoundDurationValues;
+
         [Title("Sequence Config")]
         [SerializeField]
         private List<ActionSequenceData> m_SequenceData =
@@ -960,7 +967,9 @@ namespace SilverPillar.Core
         }
 
         private bool m_CalculatedDurationAtLeastOnce = false;
-        public float Duration { get
+        public float Duration
+        {
+            get
             {
                 if (!m_CalculatedDurationAtLeastOnce)
                 {
@@ -969,7 +978,8 @@ namespace SilverPillar.Core
 
                 return m_Duration;
 
-            } }
+            }
+        }
 
         public bool IsRunning => m_IsRunning;
 
@@ -1057,6 +1067,19 @@ namespace SilverPillar.Core
             m_Duration = other.m_Duration;
             m_HowToCalculateTimelineDuration = other.m_HowToCalculateTimelineDuration;
             m_TimerType = other.m_TimerType;
+
+            // IValue<T> does not expose Clone(). Deep-copy the configured
+            // values so rebinding a cloned timeline cannot rebind the original.
+            if (other.m_DurationValues != null)
+            {
+                m_DurationValues ??= new();
+
+                for (int i = 0; i < other.m_DurationValues.Count; i++)
+                {
+                    m_DurationValues.Add(other.m_DurationValues[i].Clone());
+                }
+
+            }
 
             // ----------------------------
             // Sequence Data
@@ -1258,7 +1281,7 @@ namespace SilverPillar.Core
         ///
         /// Does NOT evaluate ICachedScore calculators.
         /// </summary>
-        private void RecalculateTimelineData()
+        private bool RecalculateTimelineData()
         {
             // Inspector-assigned entries do not pass through AddSequentialTimeline
             // or AddFreeTimeline. Read durations from their nested timelines when
@@ -1304,6 +1327,99 @@ namespace SilverPillar.Core
             }
 
             EnsureActionRuntimeState();
+
+            return ForwardDurationValues();
+        }
+
+
+        /// <summary>
+        /// Binds the configured duration outputs and caches only the valid ones.
+        /// </summary>
+        private bool BindDurationValues(GameObject gameObj)
+        {
+            m_BoundDurationValues?.Clear();
+
+            if (m_DurationValues == null || m_DurationValues.Count == 0)
+            {
+                return true;
+            }
+
+            m_BoundDurationValues ??=
+                new List<IValue<float>>(m_DurationValues.Count);
+
+            bool allGood = true;
+
+            for (int i = 0; i < m_DurationValues.Count; i++)
+            {
+                IValue<float> value = m_DurationValues[i];
+
+                if (value == null ||
+                    (value is UnityEngine.Object unityObject && unityObject == null))
+                {
+                    Debug.LogError(
+                        $"{nameof(ActionTimeline)}: " +
+                        $"{nameof(m_DurationValues)} contains a null value at index {i}.");
+
+                    allGood = false;
+                    continue;
+                }
+
+                if (!value.SetGameObject(gameObj))
+                {
+                    Debug.LogError(
+                        $"{nameof(ActionTimeline)}: " +
+                        $"Failed to bind {nameof(m_DurationValues)} at index {i}.");
+
+                    allGood = false;
+                    continue;
+                }
+
+                m_BoundDurationValues.Add(value);
+            }
+
+            return allGood;
+        }
+
+
+        /// <summary>
+        /// Publishes the final, recalculated duration to every bound output.
+        /// Unbound timelines do not write provisional duration values.
+        /// </summary>
+        private bool ForwardDurationValues()
+        {
+            if (m_Self == null || m_BoundDurationValues == null)
+            {
+                return true;
+            }
+
+            bool allGood = true;
+
+            for (int i = 0; i < m_BoundDurationValues.Count; i++)
+            {
+                IValue<float> value = m_BoundDurationValues[i];
+
+                if (value == null ||
+                    (value is UnityEngine.Object unityObject && unityObject == null))
+                {
+                    Debug.LogError(
+                        $"{nameof(ActionTimeline)}: " +
+                        "A bound duration value is no longer available.");
+
+                    allGood = false;
+                    continue;
+                }
+
+                if (!value.Set(m_Duration))
+                {
+                    Debug.LogError(
+                        $"{nameof(ActionTimeline)}: " +
+                        $"Failed to forward duration {m_Duration} to {value.GetType().Name}.");
+
+                    allGood = false;
+                }
+            }
+
+            return allGood;
         }
 
 
@@ -1855,7 +1971,7 @@ namespace SilverPillar.Core
             m_Self = gameObj;
             InvalidatePreparedStartValues();
 
-            bool allGood = true;
+            bool allGood = BindDurationValues(gameObj);
 
 
             // ----------------------------
@@ -1925,7 +2041,7 @@ namespace SilverPillar.Core
              * this calculation establishes valid initial runtime
              * structure and StartAction() recalculates it before use.
              */
-            RecalculateTimelineData();
+            allGood &= RecalculateTimelineData();
 
             return allGood;
         }

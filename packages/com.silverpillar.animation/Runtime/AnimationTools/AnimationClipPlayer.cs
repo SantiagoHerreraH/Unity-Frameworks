@@ -18,11 +18,11 @@ namespace SilverPillar.Animation
         ForwardThenBackward,
         Random
     }
+    public enum AnimationClipTimeMode { Scaled, Unscaled, Fixed, UnscaledFixed }
 
     [Serializable]
     public class AnimationClipData
     {
-        public enum TimeMode { Scaled, Unscaled, Fixed, UnscaledFixed }
 
         [BoxGroup("Clip Settings")]
         public AnimationClip Clip;
@@ -37,7 +37,7 @@ namespace SilverPillar.Animation
         public float Delay = 0f;
 
         [BoxGroup("Clip Settings")]
-        public TimeMode UpdateMode = TimeMode.Scaled;
+        public AnimationClipTimeMode UpdateMode = AnimationClipTimeMode.Scaled;
 
         [BoxGroup("Clip Settings"), Tooltip("Negative number is infinite. 1 == played once")]
         public int LoopCount = 1;
@@ -111,6 +111,7 @@ namespace SilverPillar.Animation
 
         private AnimationClipData m_CurrentAnimationData;
         private AnimationClipData m_QueuedAnimationData;
+        private List<AnimationClipData> m_CurrentSequence;
         private IAction m_CurrentAction;
 
         private void Awake()
@@ -171,6 +172,8 @@ namespace SilverPillar.Animation
                 QueueAnimation(data);
                 return;
             }
+
+            m_CurrentSequence = null;
 
             bool isPausedOnLastFrame =
                 m_CurrentAnimationRoutine == null &&
@@ -268,11 +271,21 @@ namespace SilverPillar.Animation
 
         private void PlayAnimationImmediately(AnimationClipData data)
         {
+            m_CurrentSequence = null;
             m_CurrentAnimationData = data;
             m_CurrentAnimationRoutine = StartCoroutine(ExecuteAnimationData(data));
         }
 
         public void PlaySequence(List<AnimationClipData> sequence, AnimationSequenceType type, int loopCount)
+        {
+            PlaySequence(sequence, type, loopCount, true);
+        }
+
+        internal void PlaySequence(
+            List<AnimationClipData> sequence,
+            AnimationSequenceType type,
+            int loopCount,
+            bool blendBeforeClipEnd)
         {
             if (sequence == null || sequence.Count == 0)
                 return;
@@ -280,11 +293,39 @@ namespace SilverPillar.Animation
             StopCurrentAnimationRoutine();
             DestroyAllClipInputs();
 
+            m_CurrentSequence = sequence;
             m_CurrentAnimationData = null;
             m_CurrentAction = null;
             m_QueuedAnimationData = null;
 
-            m_CurrentAnimationRoutine = StartCoroutine(ExecuteSequenceRoutine(sequence, type, loopCount));
+            m_CurrentAnimationRoutine = StartCoroutine(
+                ExecuteSequenceRoutine(sequence, type, loopCount, blendBeforeClipEnd));
+        }
+
+        // Immediate cancellation for an owned sequence, even before its first clip
+        // has started or after its final pose is held. Does not stop unrelated playback.
+        internal bool StopSequence(List<AnimationClipData> sequence)
+        {
+            if (sequence == null || !ReferenceEquals(m_CurrentSequence, sequence))
+                return false;
+
+            bool wasPlaying = m_CurrentAnimationRoutine != null &&
+                              IsSlotValid(m_ActiveClipSlot);
+
+            AnimationClipData previousData = m_CurrentAnimationData;
+
+            StopCurrentAnimationRoutine();
+            DestroyAllClipInputs();
+
+            m_CurrentSequence = null;
+            m_CurrentAnimationData = null;
+            m_CurrentAction = null;
+            m_QueuedAnimationData = null;
+
+            if (wasPlaying)
+                previousData?.PrintEnd(gameObject);
+
+            return true;
         }
 
         private void StopCurrentAnimationRoutine()
@@ -381,7 +422,11 @@ namespace SilverPillar.Animation
             }
         }
 
-        private IEnumerator ExecuteSequenceRoutine(List<AnimationClipData> sequence, AnimationSequenceType type, int loopCount)
+        private IEnumerator ExecuteSequenceRoutine(
+            List<AnimationClipData> sequence,
+            AnimationSequenceType type,
+            int loopCount,
+            bool blendBeforeClipEnd)
         {
             int totalSequenceLoops = 0;
             bool isInfiniteSequence = loopCount < 0;
@@ -409,6 +454,8 @@ namespace SilverPillar.Animation
                     if (currentData == null)
                     {
                         currentData = sequence[order[orderIndex]];
+                        // Keep the selected clip's interruption policy during its delay.
+                        m_CurrentAnimationData = currentData;
                         yield return WaitDelay(currentData);
 
                         currentAction = StartClipOnSlot(currentData, currentSlot, 0f);
@@ -424,7 +471,9 @@ namespace SilverPillar.Animation
                     }
 
                     float currentDuration = Mathf.Max(0.001f, currentData.Clip.length);
-                    float currentTransition = Mathf.Max(0f, currentData.TransitionTime);
+                    float currentTransition = blendBeforeClipEnd
+                        ? Mathf.Max(0f, currentData.TransitionTime)
+                        : 0f;
 
                     while (ShouldRepeatCurrentClip(currentData, currentClipCompletedLoops))
                     {
@@ -462,7 +511,11 @@ namespace SilverPillar.Animation
 
                             m_CurrentAnimationRoutine = null;
                             m_CurrentAnimationData = currentData;
-                            m_CurrentAction = currentAction;
+                            m_CurrentAction = null;
+
+                            if (m_QueuedAnimationData != null)
+                                CompleteAnimationAndPlayQueued();
+
                             yield break;
                         }
 
@@ -494,7 +547,11 @@ namespace SilverPillar.Animation
 
                         m_CurrentAnimationRoutine = null;
                         m_CurrentAnimationData = currentData;
-                        m_CurrentAction = currentAction;
+                        m_CurrentAction = null;
+
+                        if (m_QueuedAnimationData != null)
+                            CompleteAnimationAndPlayQueued();
+
                         yield break;
                     }
 
@@ -529,6 +586,18 @@ namespace SilverPillar.Animation
 
                     SetOnlyClipWeight(currentSlot, 1f);
 
+                    if (!IsSlotValid(currentSlot))
+                        yield break;
+
+                    if (!blendBeforeClipEnd)
+                    {
+                        // The outgoing clip has completed its duration. Hold
+                        // its last pose during the incoming clip's transition.
+                        m_ClipPlayables[currentSlot].SetTime(
+                            Mathf.Max(0f, currentData.Clip.length - 0.001f));
+                        m_ClipPlayables[currentSlot].SetSpeed(0f);
+                    }
+
                     yield return WaitDelay(nextData);
 
                     if (!IsSlotValid(currentSlot))
@@ -538,7 +607,11 @@ namespace SilverPillar.Animation
                     IAction nextAction = StartClipOnSlot(nextData, nextSlot, 0f);
                     float nextElapsed = 0f;
 
-                    float blendDuration = Mathf.Min(currentTransition, currentDuration);
+                    // In additive mode, the next clip's transition is part of
+                    // its own playback time, not the outgoing clip's duration.
+                    float blendDuration = blendBeforeClipEnd
+                        ? Mathf.Min(currentTransition, currentDuration)
+                        : Mathf.Max(0f, nextData.TransitionTime);
 
                     if (blendDuration <= 0f)
                     {
@@ -577,7 +650,7 @@ namespace SilverPillar.Animation
                     }
 
                     float blendElapsed = 0f;
-                    bool frozeOutgoingClip = false;
+                    bool frozeOutgoingClip = !blendBeforeClipEnd;
 
                     while (blendElapsed < blendDuration)
                     {
@@ -885,6 +958,7 @@ namespace SilverPillar.Animation
                 DestroySlot(slot);
 
                 m_CurrentAnimationRoutine = null;
+                m_CurrentSequence = null;
                 m_CurrentAnimationData = null;
                 m_CurrentAction = null;
 
@@ -918,6 +992,7 @@ namespace SilverPillar.Animation
             DestroySlot(slot);
 
             m_CurrentAnimationRoutine = null;
+            m_CurrentSequence = null;
             m_CurrentAnimationData = null;
             m_CurrentAction = null;
         }
@@ -1000,7 +1075,7 @@ namespace SilverPillar.Animation
             Initialize();
 
             m_Graph.SetTimeUpdateMode(
-                data.UpdateMode is AnimationClipData.TimeMode.Unscaled or AnimationClipData.TimeMode.UnscaledFixed
+                data.UpdateMode is AnimationClipTimeMode.Unscaled or AnimationClipTimeMode.UnscaledFixed
                     ? DirectorUpdateMode.UnscaledGameTime
                     : DirectorUpdateMode.GameTime
             );
@@ -1107,6 +1182,7 @@ namespace SilverPillar.Animation
 
         private void CompleteAnimationAndPlayQueued()
         {
+            m_CurrentSequence = null;
             m_CurrentAnimationRoutine = null;
             m_CurrentAnimationData = null;
             m_CurrentAction = null;
@@ -1215,20 +1291,20 @@ namespace SilverPillar.Animation
             SetAnimatorOnly();
         }
 
-        private float GetDeltaTime(AnimationClipData.TimeMode mode)
+        private float GetDeltaTime(AnimationClipTimeMode mode)
         {
             return mode switch
             {
-                AnimationClipData.TimeMode.Unscaled => Time.unscaledDeltaTime,
-                AnimationClipData.TimeMode.Fixed => Time.fixedDeltaTime,
-                AnimationClipData.TimeMode.UnscaledFixed => Time.fixedUnscaledDeltaTime,
+                AnimationClipTimeMode.Unscaled => Time.unscaledDeltaTime,
+                AnimationClipTimeMode.Fixed => Time.fixedDeltaTime,
+                AnimationClipTimeMode.UnscaledFixed => Time.fixedUnscaledDeltaTime,
                 _ => Time.deltaTime
             };
         }
 
-        private bool ShouldUseFixedUpdate(AnimationClipData.TimeMode mode)
+        private bool ShouldUseFixedUpdate(AnimationClipTimeMode mode)
         {
-            return mode is AnimationClipData.TimeMode.Fixed or AnimationClipData.TimeMode.UnscaledFixed;
+            return mode is AnimationClipTimeMode.Fixed or AnimationClipTimeMode.UnscaledFixed;
         }
 
         private void Initialize()

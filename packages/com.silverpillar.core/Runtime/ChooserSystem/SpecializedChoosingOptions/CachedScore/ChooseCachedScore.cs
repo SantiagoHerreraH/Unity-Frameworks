@@ -38,8 +38,8 @@ namespace SilverPillar.Core
         public IChooseData<ICachedScore> Chooser => m_Chooser;
 
         private DataFromChoosing<ICachedScore> m_DataFromChoosing = new();
-        private readonly List<ICachedScore> m_InitializedChosenScores = new();
-        private readonly List<float> m_Scores = new();
+        private List<ICachedScore> m_InitializedChosenScores = new();
+        private List<float> m_Scores = new();
 
         private GameObject m_Self;
         private bool m_InitializedCorrectly;
@@ -195,6 +195,10 @@ namespace SilverPillar.Core
             // Each binding starts a new automatic choosing lifetime.
             m_TimesToChoose = null;
             m_HasChosenOnCalculateScore = false;
+
+            m_InitializedChosenScores ??= new();
+            m_Scores ??= new();
+
 
             m_DataFromChoosing.Clear();
             m_InitializedChosenScores.Clear();

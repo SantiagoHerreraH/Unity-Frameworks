@@ -1,5 +1,6 @@
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
+using UnityEngine;
 using System;
 using System.Collections.Generic;
 
@@ -8,9 +9,16 @@ namespace SilverPillar.Core
     [Serializable]
     public class ChooseValue<T> : IChoose
     {
-        [OdinSerialize, ShowInInspector]
+        
+
+        [Title("Settings")]
+
+        [OdinSerialize]
         private List<T> m_ValuesToAlwaysChoose = new();
 
+
+
+        [Title("Chooser")]
         [OdinSerialize, ShowInInspector]
         private IChooseData<T> m_Chooser;
 

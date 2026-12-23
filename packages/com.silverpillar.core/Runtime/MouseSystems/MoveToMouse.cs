@@ -70,6 +70,14 @@ namespace SilverPillar.Core
         [OdinSerialize, ShowInInspector, ShowIf(nameof(m_MovementType), MovementType.ConstraintMovementAroundArea)]
         private ICachedScore m_MaxDistanceFromConstraintTransform;
 
+
+        [Title("Surfaces")]
+        [SerializeField, Tooltip("Only accept mouse destinations on colliders belonging to the configured surface layers.")]
+        private bool m_OnlyMoveOnCertainSurfaces;
+
+        [SerializeField, ShowIf(nameof(m_OnlyMoveOnCertainSurfaces))]
+        private LayerMask m_OnWhatSurfaces;
+
         private Vector3 m_LastTargetPosition;
         private bool m_HasTargetPosition;
 
@@ -94,6 +102,11 @@ namespace SilverPillar.Core
         {
             if (!TryGetTargetPosition(out Vector3 targetPosition))
             {
+                // In surface mode, never continue towards a previous hit
+                // after the pointer has left the permitted surfaces.
+                if (m_OnlyMoveOnCertainSurfaces)
+                    m_HasTargetPosition = false;
+
                 return;
             }
 
@@ -124,6 +137,12 @@ namespace SilverPillar.Core
 
             if (!m_HasTargetPosition && !TryGetTargetPosition(out m_LastTargetPosition))
             {
+                if (m_OnlyMoveOnCertainSurfaces &&
+                    m_HowToMove == HowToMove.RigidbodySetForce)
+                {
+                    SetRigidbodyVelocity(rigidbodyToUse, Vector3.zero);
+                }
+
                 return;
             }
 
@@ -168,14 +187,60 @@ namespace SilverPillar.Core
                 return false;
             }
 
-            targetPosition = GetMouseWorldPosition(cameraToUse);
-
-            if (m_MovementType == MovementType.ConstraintMovementAroundArea)
+            if (m_OnlyMoveOnCertainSurfaces)
             {
-                targetPosition = GetConstrainedPosition(targetPosition);
+                if (!TryGetSurfacePosition(cameraToUse.ScreenPointToRay(Input.mousePosition), out targetPosition))
+                    return false;
+            }
+            else
+            {
+                targetPosition = GetMouseWorldPosition(cameraToUse);
             }
 
-            return true;
+            if (m_MovementType != MovementType.ConstraintMovementAroundArea ||
+                m_ConstraintCenter == null)
+            {
+                return true;
+            }
+
+            // Evaluate radius scores only once, including when a surface
+            // projection must be validated against the same bounds.
+            Vector3 centerPosition = m_ConstraintCenter.position;
+            float minDistance = GetMinDistance();
+            float maxDistance = GetMaxDistance();
+
+            if (maxDistance < minDistance)
+                (minDistance, maxDistance) = (maxDistance, minDistance);
+
+            Vector3 constrainedPosition = GetConstrainedPosition(
+                targetPosition,
+                centerPosition,
+                minDistance,
+                maxDistance);
+
+            if (!m_OnlyMoveOnCertainSurfaces)
+            {
+                targetPosition = constrainedPosition;
+                return true;
+            }
+
+            if ((constrainedPosition - targetPosition).sqrMagnitude <= ReachThreshold * ReachThreshold)
+                return true;
+
+            // A radial clamp can move the point off the original collider.
+            // Reproject it onto a permitted surface and verify the radius
+            // again instead of accepting an unsupported position.
+            Vector3 screenPosition = cameraToUse.WorldToScreenPoint(constrainedPosition);
+
+            if (screenPosition.z <= 0f ||
+                !TryGetSurfacePosition(cameraToUse.ScreenPointToRay(screenPosition), out targetPosition))
+            {
+                return false;
+            }
+
+            float distance = Vector3.Distance(targetPosition, centerPosition);
+            return distance >= Mathf.Max(0f, minDistance - ReachThreshold) &&
+                   distance <= maxDistance + ReachThreshold;
         }
 
         private void MoveTransform(Vector3 targetPosition, float deltaTime)
@@ -302,22 +367,29 @@ namespace SilverPillar.Core
             return cameraToUse.ScreenToWorldPoint(mouseScreenPosition);
         }
 
-        private Vector3 GetConstrainedPosition(Vector3 targetPosition)
+        private bool TryGetSurfacePosition(Ray ray, out Vector3 surfacePosition)
         {
-            if (m_ConstraintCenter == null)
+            if (Physics.Raycast(
+                    ray,
+                    out RaycastHit hit,
+                    Mathf.Infinity,
+                    m_OnWhatSurfaces,
+                    QueryTriggerInteraction.Ignore))
             {
-                return targetPosition;
+                surfacePosition = hit.point;
+                return true;
             }
 
-            float minDistance = GetMinDistance();
-            float maxDistance = GetMaxDistance();
+            surfacePosition = default;
+            return false;
+        }
 
-            if (maxDistance < minDistance)
-            {
-                (minDistance, maxDistance) = (maxDistance, minDistance);
-            }
-
-            Vector3 centerPosition = m_ConstraintCenter.position;
+        private Vector3 GetConstrainedPosition(
+            Vector3 targetPosition,
+            Vector3 centerPosition,
+            float minDistance,
+            float maxDistance)
+        {
             Vector3 directionFromCenter = targetPosition - centerPosition;
 
             float currentDistance = directionFromCenter.magnitude;
