@@ -177,6 +177,76 @@ namespace SilverPillar.Core
             return m_SpawnIf.IsFulfilled();
         }
 
+        // Total number of existing instances in the spawn pool.
+        public int SpawnPoolNumber()
+        {
+            int count = 0;
+
+            for (int i = 0; i < m_Instances.Count; i++)
+            {
+                if (m_Instances[i].SpawnObject != null)
+                    count++;
+            }
+
+            return count;
+        }
+
+        // Number of spawn objects that have never been spawned.
+        public int NeverSpawnedNumber()
+        {
+            int count = 0;
+
+            for (int i = 0; i < m_Instances.Count; i++)
+            {
+                PoolInstance instance = m_Instances[i];
+
+                if (instance.SpawnObject != null && !instance.HasSpawned)
+                    count++;
+            }
+
+            return count;
+        }
+
+        // Number of spawn objects currently spawned.
+        public int CurrentlySpawnedNumber()
+        {
+            int count = 0;
+
+            for (int i = 0; i < m_Instances.Count; i++)
+            {
+                PoolInstance instance = m_Instances[i];
+
+                if (instance.SpawnObject != null &&
+                    instance.HasSpawned &&
+                    instance.SpawnObject.gameObject.activeSelf)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        // Number of previously spawned objects that are currently despawned.
+        public int DespawnedNumber()
+        {
+            int count = 0;
+
+            for (int i = 0; i < m_Instances.Count; i++)
+            {
+                PoolInstance instance = m_Instances[i];
+
+                if (instance.SpawnObject != null &&
+                    instance.HasSpawned &&
+                    !instance.SpawnObject.gameObject.activeSelf)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
         public void SpawnInSpawnPoint()
         {
             SpawnInternal(default, default, null, true);

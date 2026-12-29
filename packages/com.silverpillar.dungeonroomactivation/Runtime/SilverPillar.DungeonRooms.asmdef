@@ -1,6 +1,8 @@
 {
     "name": "SilverPillar.DungeonRooms",
-    "rootNamespace": "SilverPillar.DungeonRooms",
-    "references": [],
+    "rootNamespace": "SilverPillar.DungeonRooms", 
+    "references": [
+        "SilverPillar.Core"
+    ],
     "autoReferenced": true
 }

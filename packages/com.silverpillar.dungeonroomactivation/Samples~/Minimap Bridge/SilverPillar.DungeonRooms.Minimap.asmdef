@@ -3,7 +3,8 @@
     "rootNamespace": "SilverPillar.DungeonRooms.Minimap",
     "references": [
         "SilverPillar.DungeonRooms",
-        "SilverPillar.Minimap"
+        "SilverPillar.Minimap",
+        "SilverPillar.Core"
     ],
     "autoReferenced": true
 }

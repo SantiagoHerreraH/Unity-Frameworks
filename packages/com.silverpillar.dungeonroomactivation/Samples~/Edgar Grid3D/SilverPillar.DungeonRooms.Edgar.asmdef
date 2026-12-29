@@ -3,7 +3,8 @@
     "rootNamespace": "SilverPillar.DungeonRooms.Edgar",
     "references": [
         "SilverPillar.DungeonRooms",
-        "Edgar.Unity"
+        "Edgar.Unity",
+        "SilverPillar.Core"
     ],
     "autoReferenced": true
 }

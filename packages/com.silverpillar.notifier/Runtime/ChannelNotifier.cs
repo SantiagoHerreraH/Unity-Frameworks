@@ -354,11 +354,11 @@ namespace SilverPillar.Notifier
 
         private void NotifyListeners()
         {
-            foreach (var listener in m_PossibleChannelListeners)
+            for (int i = 0; i < m_PossibleChannelListeners.Count; i++)
             {
-                if (m_NotifyIf == null || m_NotifyIf.IsFulfilled(listener.gameObject))
+                if (m_NotifyIf == null || m_NotifyIf.IsFulfilled(m_PossibleChannelListeners[i].gameObject))
                 {
-                    NotifyListener(listener);
+                    NotifyListener(m_PossibleChannelListeners[i]);
                 }
             }
         }

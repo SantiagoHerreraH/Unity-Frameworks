@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
+using SilverPillar.Core;
 
 namespace SilverPillar.DungeonRooms
 {
@@ -27,7 +28,7 @@ namespace SilverPillar.DungeonRooms
     /// </summary>
     [DefaultExecutionOrder(100)]
     [DisallowMultipleComponent]
-    public sealed class DungeonRoomActivationController : MonoBehaviour
+    public sealed class DungeonRoomActivationController : SingletonComponent<DungeonRoomActivationController>
     {
         private enum FocusSource
         {
@@ -127,13 +128,18 @@ namespace SilverPillar.DungeonRooms
         public UnityEvent<DungeonRoom, bool> RoomActivationChanged => m_RoomActivationChanged;
         public UnityEvent RoomsChanged => m_RoomsChanged;
 
-        private void Awake()
+        protected override void OnAwake()
         {
             if (!m_Initialized && m_PendingRooms == null && m_InitialRooms != null)
             {
                 SetRooms(m_InitialRooms);
             }
         }
+
+        protected override void OnShutdown()
+        {
+        }
+
 
         private void OnEnable()
         {
@@ -172,6 +178,47 @@ namespace SilverPillar.DungeonRooms
             {
                 Refresh(false);
             }
+        }
+        public bool AreInSameRoom(GameObject first, GameObject second)
+        {
+            if (first == null || second == null)
+            {
+                return false;
+            }
+
+            DungeonRoom room = GetRoomAtPosition(first.transform.position);
+
+            return room != null && room.Contains(second.transform.position);
+        }
+        public DungeonRoom GetRoomAtPosition(Vector3 position)
+        {
+            // Prioritize the current room.
+            if (m_CurrentRoom != null && m_CurrentRoom.Contains(position))
+            {
+                return m_CurrentRoom;
+            }
+
+            for (int i = 0; i < m_Rooms.Count; i++)
+            {
+                DungeonRoom room = m_Rooms[i];
+
+                if (room != null && room.Contains(position))
+                {
+                    return room;
+                }
+            }
+
+            return null;
+        }
+
+        public DungeonRoom GetRoom(GameObject gameObject)
+        {
+            if (gameObject == null)
+            {
+                return null;
+            }
+
+            return GetRoomAtPosition(gameObject.transform.position);
         }
 
         /// <summary>
@@ -713,5 +760,7 @@ namespace SilverPillar.DungeonRooms
                 }
             }
         }
+
+        
     }
 }
