@@ -8,16 +8,16 @@ namespace SilverPillar.Core
     public class Respawn_CachedGameAction : ICachedGameAction
     {
         [SerializeField]
-        private SelfType m_WhichSpawner;
-        [SerializeField, ShowIf(nameof(m_WhichSpawner), SelfType.CustomGameObject)]
-        private Spawner m_Spawner;
+        private SelfType m_WhichSpawnObject;
+        [SerializeField, ShowIf(nameof(m_WhichSpawnObject), SelfType.CustomGameObject)]
+        private SpawnObject m_SpawnObject;
         private GameObject m_Self;
         public ICachedGameAction Clone()
         {
             return new Respawn_CachedGameAction {
             
-                m_WhichSpawner = m_WhichSpawner,
-                m_Spawner = m_Spawner,
+                m_WhichSpawnObject = m_WhichSpawnObject,
+                m_SpawnObject = m_SpawnObject,
                 m_Self = m_Self
 
             };
@@ -25,7 +25,7 @@ namespace SilverPillar.Core
 
         public void Execute()
         {
-            m_Spawner?.Respawn();
+            m_SpawnObject?.Respawn();
         }
 
         public GameObject GetGameObject()
@@ -41,12 +41,12 @@ namespace SilverPillar.Core
             }
             m_Self = gameObj;
 
-            if (m_WhichSpawner == SelfType.ThisGameObject)
+            if (m_WhichSpawnObject == SelfType.ThisGameObject)
             {
-               return  m_Self.TryGetComponent(out m_Spawner);
+               return  m_Self.TryGetComponent(out m_SpawnObject);
             }
 
-            return m_Spawner != null;
+            return m_SpawnObject != null;
         }
     }
 }

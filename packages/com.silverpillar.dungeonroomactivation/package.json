@@ -1,0 +1,22 @@
+{
+    "name": "com.silverpillar.dungeonroomactivation",
+    "version": "1.0.0",
+    "displayName": "Silver Pillar Dungeon Room Activation",
+    "description": "Generator-independent procedural dungeon room activation, with optional Edgar Grid3D and SilverPillar Minimap integrations.",
+    "unity": "2021.3",
+    "author": {
+        "name": "Santiago Herrera Huerta"
+    },
+    "samples": [
+        {
+            "displayName": "Edgar Grid3D Integration",
+            "description": "Optional post-processing component for Edgar Grid3D. Import only with Edgar installed.",
+            "path": "Samples~/Edgar Grid3D"
+        },
+        {
+            "displayName": "Minimap Bridge",
+            "description": "Optional bridge to your focus-based SilverPillar.Minimap package. Import only with SilverPillar.Minimap installed.",
+            "path": "Samples~/Minimap Bridge"
+        }
+    ]
+}

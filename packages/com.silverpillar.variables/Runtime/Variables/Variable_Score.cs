@@ -23,7 +23,7 @@ namespace SilverPillar.Variables
             {
                 if (controller.HasVariable(m_Variable))
                 {
-                    return controller.GetValue(m_Variable);
+                    return controller.GetCalculatedValue(m_Variable);
                 }
                 
             }

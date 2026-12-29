@@ -7,7 +7,7 @@ using UnityEngine.Events;
 
 namespace SilverPillar.Core
 {
-    public class Spawner : SerializedMonoBehaviour
+    public class SpawnObject : SerializedMonoBehaviour
     {
         private enum WhichSpawnPointToRespawnIn
         {
@@ -82,6 +82,13 @@ namespace SilverPillar.Core
         private SpawnPoint m_PendingSpawnPoint;
         private bool m_HasChosenSpawnPoint;
         private bool m_IsRespawnPending;
+        private bool m_IsDeactivating;
+        private SpawnPool m_SpawnPool;
+
+        internal void SetSpawnPool(SpawnPool pool)
+        {
+            m_SpawnPool = pool;
+        }
 
         // Reused so repeated respawns don't allocate a temporary candidate list.
         private readonly List<SpawnPointCandidate> m_SortedCandidates = new();
@@ -117,7 +124,7 @@ namespace SilverPillar.Core
         /// </summary>
         public void Respawn()
         {
-            if (m_IsRespawnPending)
+            if (m_IsRespawnPending || m_IsDeactivating)
                 return;
 
             // Protect against reentrant calls from OnDespawn.
@@ -178,13 +185,20 @@ namespace SilverPillar.Core
 
             CancelPendingRespawn();
 
-            transform.SetPositionAndRotation(spawnPoint.transform.position,
-                                             spawnPoint.transform.rotation);
+            if (m_SpawnPool != null)
+                m_SpawnPool.PositionRespawningInstance(this, spawnPoint);
+            else
+                transform.SetPositionAndRotation(spawnPoint.transform.position,
+                                                 spawnPoint.transform.rotation);
 
             // Set count before OnEnable and UnityEvent callbacks.
             m_CurrentAmountOfTimesRespawned++;
             gameObject.SetActive(true);
             m_OnRespawn?.Invoke();
+
+            if (this != null && m_SpawnPool != null)
+                m_SpawnPool.NotifyInstanceRespawned(this);
+
             return true;
         }
 
@@ -203,11 +217,26 @@ namespace SilverPillar.Core
 
         private void Deactivate()
         {
-            if (!gameObject.activeSelf)
+            if (m_IsDeactivating || !gameObject.activeSelf)
                 return;
 
-            m_OnDespawn?.Invoke();
-            gameObject.SetActive(false);
+            m_IsDeactivating = true;
+            try
+            {
+                m_OnDespawn?.Invoke();
+
+                if (this == null)
+                    return;
+
+                gameObject.SetActive(false);
+
+                if (this != null && m_SpawnPool != null)
+                    m_SpawnPool.NotifyInstanceDespawned(this);
+            }
+            finally
+            {
+                m_IsDeactivating = false;
+            }
         }
 
         private void CancelPendingRespawn()

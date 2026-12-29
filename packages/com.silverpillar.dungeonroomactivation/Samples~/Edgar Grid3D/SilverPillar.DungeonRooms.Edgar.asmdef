@@ -1,0 +1,9 @@
+{
+    "name": "SilverPillar.DungeonRooms.Edgar",
+    "rootNamespace": "SilverPillar.DungeonRooms.Edgar",
+    "references": [
+        "SilverPillar.DungeonRooms",
+        "Edgar.Unity"
+    ],
+    "autoReferenced": true
+}

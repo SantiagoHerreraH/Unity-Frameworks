@@ -23,41 +23,62 @@ namespace SilverPillar.EventTools
 
         [Title("Auto Call")]
         [SerializeField]
-        private WhenToAutoCallEvent m_WhenToAutoCall = WhenToAutoCallEvent.DontAutoCall;
-
+        private WhenToAutoCallEvent m_WhenToAutoCall =
+            WhenToAutoCallEvent.DontAutoCall;
 
         [Title("Block Call")]
         [SerializeField]
         private bool m_BlockCallIfComponentDeactivated;
+
         [SerializeField]
         private bool m_BlockCallIfGameObjectDeactivated;
 
-        private bool m_ShowPrint => m_BlockCallIfComponentDeactivated || m_BlockCallIfGameObjectDeactivated;
+        private bool m_ShowPrint =>
+            m_BlockCallIfComponentDeactivated ||
+            m_BlockCallIfGameObjectDeactivated;
+
         [SerializeField, ShowIf(nameof(m_ShowPrint))]
         private bool m_PrintWarningIfCalledWhenDeactivated;
 
-        [Title("Number Of Calls")]
+        [Title("Number Of Calls per Trigger")]
         [SerializeField]
         private bool m_CallOnce = true;
 
-        [OdinSerialize, ShowInInspector, Tooltip("If null, wil be called once"), HideIf(nameof(m_CallOnce))]
-        private ICachedScore m_EventTriggerNumber;
-        private float m_TriggerNumber;
-
-        [SerializeField, HideIf(nameof(m_CallOnce))]
-        private WhenToCalculateTriggerNumber m_WhenToCalculateTriggerNumber;
+        [OdinSerialize, ShowInInspector, HideIf(nameof(m_CallOnce))]
+        [Tooltip("If null, the event will be called once per trigger.")]
+        private ICachedScore m_EventCallNumberPerTrigger;
 
         [Title("Event")]
         [SerializeField]
         private UnityEvent m_Event;
 
+        [Title("Limit Trigger Number")]
+        [SerializeField]
+        private bool m_LimitTriggerNumber = false;
 
-        public enum WhenToCalculateTriggerNumber
-        {
-            Once,
-            EveryTimeBeforeTriggering
-        }
+        [OdinSerialize, ShowInInspector, ShowIf(nameof(m_LimitTriggerNumber))]
+        [Tooltip("Maximum number of accepted triggers. If null, defaults to one.")]
+        private ICachedScore m_EventMaxTriggerNumber;
 
+        [Title("On First Trigger")]
+        [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
+        private bool m_CallNormalEventOnFirstTrigger;
+
+        [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
+        private UnityEvent m_OnFirstTrigger;
+
+        [Title("On Last Trigger")]
+        [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
+        private bool m_CallNormalEventOnLastTrigger;
+
+        [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
+        private UnityEvent m_OnLastTrigger;
+
+        private int m_CallNumberPerTrigger = 1;
+        private int m_MaxTriggerNumber = 1;
+        private int m_CurrentTriggerNumber;
+
+        private bool m_Initialized;
 
         private void Awake()
         {
@@ -125,15 +146,23 @@ namespace SilverPillar.EventTools
 
         public void ExecuteEvent()
         {
-            if ((m_BlockCallIfComponentDeactivated && !enabled) || (m_BlockCallIfGameObjectDeactivated && !gameObject.activeInHierarchy))
+            if ((m_BlockCallIfComponentDeactivated && !enabled) ||
+                (m_BlockCallIfGameObjectDeactivated && !gameObject.activeInHierarchy))
             {
                 if (m_PrintWarningIfCalledWhenDeactivated)
                 {
-                    Debug.LogWarning($"{nameof(ExecuteEvent)} called in {nameof(EventCaller)} in gameobject {gameObject.name}, but component or gameobject is disabled and can't execute when disabled.");
+                    Debug.LogWarning(
+                        $"{nameof(ExecuteEvent)} called in {nameof(EventCaller)} " +
+                        $"in GameObject {gameObject.name}, but the component or " +
+                        $"GameObject is disabled and execution is blocked.",
+                        this);
                 }
+
                 return;
             }
-            if (m_CallOnce)
+
+            // Fast path when neither feature requires initialization.
+            if (m_CallOnce && !m_LimitTriggerNumber)
             {
                 m_Event?.Invoke();
                 return;
@@ -141,32 +170,121 @@ namespace SilverPillar.EventTools
 
             Initialize();
 
-            if (m_WhenToCalculateTriggerNumber == WhenToCalculateTriggerNumber.EveryTimeBeforeTriggering)
+            if (!m_LimitTriggerNumber)
             {
-                m_TriggerNumber = m_EventTriggerNumber != null ? m_EventTriggerNumber.CalculateScore() : 1;
+                InvokeNormalEvent();
+                return;
             }
 
-            for (int i = 0; i < m_TriggerNumber; i++)
+            if (m_CurrentTriggerNumber >= m_MaxTriggerNumber)
+            {
+                return;
+            }
+
+            // Consume the trigger before invoking events to prevent
+            // recursive calls from exceeding the trigger limit.
+            m_CurrentTriggerNumber++;
+
+            bool isFirstTrigger = m_CurrentTriggerNumber == 1;
+            bool isLastTrigger = m_CurrentTriggerNumber == m_MaxTriggerNumber;
+
+            bool callNormalEvent;
+
+            if (isFirstTrigger && isLastTrigger)
+            {
+                callNormalEvent =
+                    m_CallNormalEventOnFirstTrigger ||
+                    m_CallNormalEventOnLastTrigger;
+            }
+            else if (isFirstTrigger)
+            {
+                callNormalEvent = m_CallNormalEventOnFirstTrigger;
+            }
+            else if (isLastTrigger)
+            {
+                callNormalEvent = m_CallNormalEventOnLastTrigger;
+            }
+            else
+            {
+                callNormalEvent = true;
+            }
+
+            if (isFirstTrigger)
+            {
+                m_OnFirstTrigger?.Invoke();
+            }
+
+            if (callNormalEvent)
+            {
+                InvokeNormalEvent();
+            }
+
+            if (isLastTrigger)
+            {
+                m_OnLastTrigger?.Invoke();
+            }
+        }
+
+        private void InvokeNormalEvent()
+        {
+            if (m_CallOnce)
+            {
+                m_Event?.Invoke();
+                return;
+            }
+
+            for (int i = 0; i < m_CallNumberPerTrigger; i++)
             {
                 m_Event?.Invoke();
             }
         }
 
-        private bool m_Initialized = false;
         private void Initialize()
         {
             if (m_Initialized)
             {
                 return;
             }
-            m_EventTriggerNumber?.SetGameObject(gameObject);
 
-            if (m_WhenToCalculateTriggerNumber == WhenToCalculateTriggerNumber.Once)
+            if (!m_CallOnce)
             {
-                m_TriggerNumber = m_EventTriggerNumber != null ? m_EventTriggerNumber.CalculateScore() : 1;
+                m_CallNumberPerTrigger =
+                    InitializeAndCalculateScore(m_EventCallNumberPerTrigger);
+            }
+
+            if (m_LimitTriggerNumber)
+            {
+                m_MaxTriggerNumber =
+                    InitializeAndCalculateScore(m_EventMaxTriggerNumber);
             }
 
             m_Initialized = true;
+        }
+
+        private int InitializeAndCalculateScore(ICachedScore score)
+        {
+            if (score == null)
+            {
+                return 1;
+            }
+
+            score.SetGameObject(gameObject);
+
+            float value = score.CalculateScore();
+
+            if (float.IsNaN(value) ||
+                float.IsInfinity(value) ||
+                value <= 0f)
+            {
+                return 0;
+            }
+
+            if (value >= int.MaxValue)
+            {
+                return int.MaxValue;
+            }
+
+            return Mathf.CeilToInt(value);
         }
     }
 }

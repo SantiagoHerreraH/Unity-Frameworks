@@ -127,7 +127,7 @@ namespace SilverPillar.Animation
         [OdinSerialize, DictionaryDrawerSettings(
             DisplayMode = DictionaryDisplayOptions.Foldout,
             KeyLabel = "ActionAnimationName",
-            ValueLabel = "AnimationData")]
+            ValueLabel = "AnimationData"), PropertySpace(SpaceAfter = 15)]
         private Dictionary<ActionAnimationName, AnimationData> m_AnimationData = new();
 
         // All action names share one underlying player. Only the currently
@@ -567,7 +567,7 @@ namespace SilverPillar.Animation
             data.TransitionTime = transitionTime;
             data.ClipSpeed = speed;
             data.LoopCount = 1;
-            data.IsInterruptable = false;
+            data.IsInterruptable = true;
             data.Delay = 0f;
             data.PauseOnLastFrame = false;
             data.Action = null;
@@ -671,8 +671,23 @@ namespace SilverPillar.Animation
             if (!isActiveAndEnabled || !ResolvePlayer() || !m_Player.isActiveAndEnabled)
                 return;
 
-            // Stop the owned sequence before changing its list or data objects.
-            StopOwnedPlayback();
+            // Release the old sequence before reusing its list and data.
+            // Retain its visible pose without keeping references to pooled
+            // data, so the next phase fades directly from it.
+            AnimationClipPlayer retainedPosePlayer = null;
+
+            if (m_PlaybackPlayer != null &&
+                m_PlaybackPlayer == m_Player &&
+                m_PlaybackPlayer.TryRetainSequencePose(m_PlaybackSequence))
+            {
+                retainedPosePlayer = m_PlaybackPlayer;
+                m_PlaybackPlayer = null;
+                m_PlaybackAnimationName = null;
+            }
+            else
+            {
+                StopOwnedPlayback();
+            }
 
             int previousClipCount = m_PlaybackSequence.Count;
             m_PlaybackSequence.Clear();
@@ -716,7 +731,12 @@ namespace SilverPillar.Animation
 
             // Null/destroyed clips are skipped, even if a selection was valid earlier.
             if (m_PlaybackSequence.Count == 0)
+            {
+                if (retainedPosePlayer != null)
+                    retainedPosePlayer.DiscardRetainedPose();
+
                 return;
+            }
 
             // The player ends a sequence immediately at a paused clip, so
             // only the final clip may hold its last frame.
@@ -736,8 +756,9 @@ namespace SilverPillar.Animation
             m_DefaultActionAnimation = actionAnimationName;
         }
 
-        [Title("Default Buttons")]
-        [Button]
+
+        [FoldoutGroup("Default Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayDefaultAction()
         {
             if (m_DefaultActionAnimation != null)
@@ -746,7 +767,8 @@ namespace SilverPillar.Animation
             }
         }
 
-        [Button]
+        [FoldoutGroup("Default Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayDefaultPostAction()
         {
             if (m_DefaultActionAnimation != null)
@@ -755,7 +777,8 @@ namespace SilverPillar.Animation
             }
         }
 
-        [Button]
+        [FoldoutGroup("Default Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayDefaultPreAction()
         {
             if (m_DefaultActionAnimation != null)
@@ -764,7 +787,8 @@ namespace SilverPillar.Animation
             }
         }
 
-        [Button]
+        [FoldoutGroup("Default Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayDefaultActionSequence()
         {
             if (m_DefaultActionAnimation != null)
@@ -773,32 +797,36 @@ namespace SilverPillar.Animation
             }
         }
 
-        [Button]
+        [FoldoutGroup("Default Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void StopDefault()
         {
             Stop(m_DefaultActionAnimation);
         }
 
-        [Title("Buttons")]
-        [Button]
+        [FoldoutGroup("Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayAction(ActionAnimationName actionAnimationName)
         {
             Play(actionAnimationName, PlaybackPhase.Action);
         }
 
-        [Button]
+        [FoldoutGroup("Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayPostAction(ActionAnimationName actionAnimationName)
         {
             Play(actionAnimationName, PlaybackPhase.PostAction);
         }
 
-        [Button]
+        [FoldoutGroup("Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayPreAction(ActionAnimationName actionAnimationName)
         {
             Play(actionAnimationName, PlaybackPhase.PreAction);
         }
 
-        [Button]
+        [FoldoutGroup("Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void PlayActionSequence(ActionAnimationName actionAnimationName)
         {
             Play(actionAnimationName, PlaybackPhase.Sequence);
@@ -813,7 +841,8 @@ namespace SilverPillar.Animation
             m_PlaybackAnimationName = null;
         }
 
-        [Button]
+        [FoldoutGroup("Buttons")]
+        [Button, PropertySpace(10, 10)]
         public void Stop(ActionAnimationName actionAnimationName)
         {
             // Stopping one name must never stop another name's playback.

@@ -1,6 +1,7 @@
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace SilverPillar.Core
@@ -17,6 +18,9 @@ namespace SilverPillar.Core
         [InfoBox("Child from self.")]
         [SerializeField]
         private WhetToRetrieveChild m_WhetToRetrieveChild;
+
+        [SerializeField, Min(0), Tooltip("1 means to just search for the children, 2 children and grandchildren, etc. 0 is to search the full children hierarchy")]
+        private int m_SearchDepth = 0;
 
         [OdinSerialize, ShowInInspector]
         private ICachedCondition m_Condition;
@@ -52,6 +56,7 @@ namespace SilverPillar.Core
             return new ChildThatMeetsCondition_GameObjectCalculator
             {
                 m_WhetToRetrieveChild = m_WhetToRetrieveChild,
+                m_SearchDepth = m_SearchDepth,
                 m_Condition = HasCondition() ? m_Condition.Clone() : null,
                 m_Self = m_Self,
                 m_CachedChild = m_CachedChild,
@@ -97,20 +102,83 @@ namespace SilverPillar.Core
                 return null;
             }
 
-            Transform parent = m_Self.transform;
+            int maxDepth = m_SearchDepth <= 0 ? int.MaxValue : m_SearchDepth;
+            Queue<Transform> pendingParents = null;
+
+            // Check direct children first, without allocating a queue
+            // unless there are deeper descendants to search.
+            GameObject match = FindMatchingDirectChild(
+                m_Self.transform,
+                maxDepth > 1,
+                ref pendingParents);
+
+            if (match != null || pendingParents == null)
+            {
+                return match;
+            }
+
+            int depth = 2;
+
+            while (pendingParents.Count > 0)
+            {
+                int parentCount = pendingParents.Count;
+                bool searchDeeper = depth < maxDepth;
+
+                // Finish the entire current depth before searching the next.
+                for (int i = 0; i < parentCount; i++)
+                {
+                    Transform parent = pendingParents.Dequeue();
+
+                    match = FindMatchingDirectChild(
+                        parent,
+                        searchDeeper,
+                        ref pendingParents);
+
+                    if (match != null)
+                    {
+                        return match;
+                    }
+                }
+
+                depth++;
+            }
+
+            return null;
+        }
+
+        private GameObject FindMatchingDirectChild(
+            Transform parent,
+            bool searchDeeper,
+            ref Queue<Transform> pendingParents)
+        {
+            if (parent == null)
+            {
+                return null;
+            }
 
             for (int i = 0; i < parent.childCount; i++)
             {
-                GameObject child = parent.GetChild(i).gameObject;
+                Transform childTransform = parent.GetChild(i);
+                GameObject child = childTransform.gameObject;
 
-                if (!m_Condition.SetGameObject(child))
-                {
-                    continue;
-                }
-
-                if (m_Condition.IsFulfilled() && child != null)
+                if (m_Condition.SetGameObject(child) &&
+                    m_Condition.IsFulfilled() &&
+                    child != null)
                 {
                     return child;
+                }
+
+                // A failed condition does not prevent searching its descendants.
+                if (searchDeeper &&
+                    childTransform != null &&
+                    childTransform.childCount > 0)
+                {
+                    if (pendingParents == null)
+                    {
+                        pendingParents = new Queue<Transform>();
+                    }
+
+                    pendingParents.Enqueue(childTransform);
                 }
             }
 

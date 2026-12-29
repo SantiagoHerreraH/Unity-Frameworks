@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
-using static SilverPillar.Core.GameObjectSelectorExecuter;
 
 namespace SilverPillar.Core
 {

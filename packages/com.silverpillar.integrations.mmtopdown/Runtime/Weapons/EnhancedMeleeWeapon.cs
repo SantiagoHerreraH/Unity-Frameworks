@@ -1,7 +1,6 @@
 using MoreMountains.Tools;
 using MoreMountains.TopDownEngine;
 using UnityEngine;
-using static SilverPillar.Integrations.MMTopDown.EnhancedDamageOnTouch;
 
 namespace SilverPillar.Integrations.MMTopDown
 {

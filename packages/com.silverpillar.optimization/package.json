@@ -1,0 +1,10 @@
+{
+  "name": "com.silverpillar.optimization",
+  "displayName": "Silver Pillar Optimization Tools",
+  "version": "1.0.0",
+  "unity": "2022.3",
+  "description": "Optimization Tools for the SilverPillar framework.",
+  "author": {
+    "name": "Santiago Herrera Huerta"
+  }
+}

@@ -118,7 +118,7 @@ namespace SilverPillar.Variables
             CheckInitialized();
         }
 
-        public float GetValue(Variable variable)
+        public float GetCalculatedValue(Variable variable)
         {
             CheckInitialized();
 
@@ -169,6 +169,11 @@ namespace SilverPillar.Variables
         public bool HasVariable(Variable variable)
         {
             return m_Variable_To_Value.ContainsKey(variable);
+        }
+
+        public float CalculateValue(Variable variable)
+        {
+            return GetCalculatedValue(variable);
         }
     }
 }

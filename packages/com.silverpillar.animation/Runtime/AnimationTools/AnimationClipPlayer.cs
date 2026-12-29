@@ -46,7 +46,7 @@ namespace SilverPillar.Animation
         public bool PauseOnLastFrame = false;
 
         [BoxGroup("Clip Settings")]
-        [Tooltip("If another clip tries to play on a non interruptable clip, it will be queued. Non interruptables will always take the queue space of an interruptable.")]
+        [Tooltip("If false, new playback requests are ignored while this clip is playing.")]
         public bool IsInterruptable = true;
 
         [BoxGroup("Actions"), OdinSerialize, ShowInInspector]
@@ -95,6 +95,21 @@ namespace SilverPillar.Animation
         private const int ClipInputA = 1;
         private const int ClipInputB = 2;
 
+        // Never sample the exact wrap boundary. A short proportional margin
+        // also keeps very short clips playable.
+        private const double BaseEndSampleMargin = 0.001d;
+        private const double EndSampleMarginFraction = 0.001d;
+
+        private struct ClipClock
+        {
+            public double Duration;
+            public double SampleEnd;
+            public double Elapsed;
+            public double AppliedSpeed;
+            public float RequestedSpeed;
+            public bool Held;
+        }
+
         private PlayableGraph m_Graph;
         private AnimationLayerMixerPlayable m_Mixer;
         private AnimatorControllerPlayable m_AnimatorControllerPlayable;
@@ -104,13 +119,21 @@ namespace SilverPillar.Animation
         private Coroutine m_CurrentAnimationRoutine;
 
         private readonly AnimationClipPlayable[] m_ClipPlayables = new AnimationClipPlayable[2];
+        private readonly ClipClock[] m_ClipClocks = new ClipClock[2];
+
+        // A single graph still drives the animator/controller and both clip
+        // slots. Its clock follows the most recently started clip's time mode.
+        private AnimationClipTimeMode m_GraphTimeMode = AnimationClipTimeMode.Scaled;
+        private double m_GraphElapsed;
         private int m_ActiveClipSlot = -1;
 
-        private AnimationClipPlayable m_CurrentClipPlayable;
+        // A held pose can survive releasing the sequence list, so owners
+        // can safely reuse pooled AnimationClipData for the next phase.
+        private int m_RetainedPoseSlot = -1;
+
         private WaitForFixedUpdate m_WaitForFixedUpdate;
 
         private AnimationClipData m_CurrentAnimationData;
-        private AnimationClipData m_QueuedAnimationData;
         private List<AnimationClipData> m_CurrentSequence;
         private IAction m_CurrentAction;
 
@@ -118,6 +141,187 @@ namespace SilverPillar.Animation
         {
             m_WaitForFixedUpdate = new WaitForFixedUpdate();
             Initialize();
+        }
+
+        private void LateUpdate()
+        {
+            if (!ShouldUseFixedUpdate(m_GraphTimeMode))
+                TickGraph(GetDeltaTime(m_GraphTimeMode));
+        }
+
+        private void FixedUpdate()
+        {
+            if (ShouldUseFixedUpdate(m_GraphTimeMode))
+                TickGraph(GetDeltaTime(m_GraphTimeMode));
+        }
+
+        private void TickGraph(float deltaTime)
+        {
+            if (!m_Graph.IsValid() || !m_Graph.IsPlaying() ||
+                float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) ||
+                deltaTime < 0f)
+            {
+                return;
+            }
+
+            // The graph is in Manual mode. Calculate the maximum safe speed
+            // for each clip BEFORE evaluating it. Even in a very long frame,
+            // a looping asset cannot advance into the next native loop.
+            if (deltaTime > 0f)
+            {
+                PrepareSlotForEvaluation(0, deltaTime);
+                PrepareSlotForEvaluation(1, deltaTime);
+                m_GraphElapsed += deltaTime;
+            }
+
+            // Keep normal graph evaluation instead of seeking every frame.
+            // The animator/controller still advances, and Unity retains
+            // its native animation evaluation.
+            m_Graph.Evaluate(deltaTime);
+        }
+
+        private void PrepareSlotForEvaluation(int slot, float deltaTime)
+        {
+            if (!IsSlotValid(slot))
+                return;
+
+            ref ClipClock clock = ref m_ClipClocks[slot];
+
+            if (clock.Held || clock.RequestedSpeed <= 0f)
+            {
+                SetAppliedSpeed(slot, 0d);
+                return;
+            }
+
+            // This is the single authoritative clip clock. It advances only
+            // when the graph is about to be evaluated, including for clips
+            // with zero mixer weight or no keyframes. Coroutines never add
+            // their own frame delta to this time.
+            clock.Elapsed = Math.Min(
+                clock.Duration,
+                clock.Elapsed + deltaTime * (double)clock.RequestedSpeed);
+
+            double targetSample = Math.Min(clock.Elapsed, clock.SampleEnd);
+            double sampleTime = m_ClipPlayables[slot].GetTime();
+
+            if (double.IsNaN(sampleTime) || double.IsInfinity(sampleTime) ||
+                sampleTime < 0d || sampleTime > targetSample)
+            {
+                // Unexpected external/native time corrections must never
+                // permit an evaluation outside the safe sampling window.
+                m_ClipPlayables[slot].SetTime(targetSample);
+                SetAppliedSpeed(slot, 0d);
+                return;
+            }
+
+            // Use the actual playable time to calculate the remaining step.
+            // If Unity skipped a zero-weight evaluation or a SetTime override,
+            // this also catches the native clip up to the authoritative clock.
+            // The resulting native evaluation can advance at most to target.
+            double appliedSpeed = (targetSample - sampleTime) / deltaTime;
+            SetAppliedSpeed(slot, appliedSpeed);
+        }
+
+        private static float SanitizeSpeed(float speed)
+        {
+            return float.IsNaN(speed) || float.IsInfinity(speed)
+                ? 0f
+                : Mathf.Max(0f, speed);
+        }
+
+        private void SetAppliedSpeed(int slot, double speed)
+        {
+            ref ClipClock clock = ref m_ClipClocks[slot];
+
+            if (clock.AppliedSpeed == speed)
+                return;
+
+            m_ClipPlayables[slot].SetSpeed(speed);
+            clock.AppliedSpeed = speed;
+        }
+
+        private void InitializeSlotClock(int slot, AnimationClipData data, float startTime)
+        {
+            double length = Math.Max(0d, data.Clip.length);
+            double duration = Math.Max((double)0.001f, length);
+            // Non-looping clips can sample their true final frame. Imported
+            // looping clips must stay slightly inside the wrap boundary.
+            // Use OnAnimationEnd rather than a native AnimationEvent placed
+            // exactly at the loop boundary. The logical duration is unchanged.
+            bool canWrap = data.Clip.isLooping ||
+                           data.Clip.wrapMode == WrapMode.Loop ||
+                           data.Clip.wrapMode == WrapMode.PingPong;
+
+            double margin = canWrap
+                ? Math.Min(
+                    length * EndSampleMarginFraction,
+                    Math.Max(BaseEndSampleMargin, length * 0.000001d))
+                : 0d;
+            double sampleEnd = Math.Max(0d, length - margin);
+            double elapsed = Math.Min(duration, Math.Max(0d, startTime));
+
+            m_ClipClocks[slot] = new ClipClock
+            {
+                Duration = duration,
+                SampleEnd = sampleEnd,
+                Elapsed = elapsed,
+                RequestedSpeed = SanitizeSpeed(data.ClipSpeed),
+                AppliedSpeed = 0d
+            };
+
+            // Pause native advancement until the next bounded evaluation.
+            // The clip plays at its requested rate until the safe endpoint,
+            // while its logical duration stays equal to the full clip length.
+            m_ClipPlayables[slot].SetSpeed(0d);
+            m_ClipPlayables[slot].SetTime(Math.Min(sampleEnd, elapsed));
+        }
+
+        private float GetSlotDuration(int slot)
+        {
+            return (float)m_ClipClocks[slot].Duration;
+        }
+
+        private float GetSlotElapsed(int slot)
+        {
+            return IsSlotValid(slot) ? (float)m_ClipClocks[slot].Elapsed : 0f;
+        }
+
+        private void RestartSlot(int slot)
+        {
+            if (!IsSlotValid(slot))
+                return;
+
+            ref ClipClock clock = ref m_ClipClocks[slot];
+            clock.Held = false;
+            clock.Elapsed = 0d;
+
+            SetAppliedSpeed(slot, 0d);
+            m_ClipPlayables[slot].SetTime(0d);
+        }
+
+        private void HoldSlot(int slot)
+        {
+            if (!IsSlotValid(slot))
+                return;
+
+            m_ClipClocks[slot].Held = true;
+            SetAppliedSpeed(slot, 0d);
+        }
+
+        private void HoldSlotAtEnd(int slot)
+        {
+            if (!IsSlotValid(slot))
+                return;
+
+            HoldSlot(slot);
+
+            ref ClipClock clock = ref m_ClipClocks[slot];
+            clock.Elapsed = clock.Duration;
+
+            // For a looping asset this is deliberately just inside the
+            // last frame, never the first frame of another native loop.
+            if (m_ClipPlayables[slot].GetTime() != clock.SampleEnd)
+                m_ClipPlayables[slot].SetTime(clock.SampleEnd);
         }
 
         public void Pause()
@@ -139,15 +343,18 @@ namespace SilverPillar.Animation
 
         public void SetCurrentClipSpeed(float speed)
         {
-            if (m_CurrentClipPlayable.IsValid())
-                m_CurrentClipPlayable.SetSpeed(speed);
+            if (IsSlotValid(m_ActiveClipSlot))
+                m_ClipClocks[m_ActiveClipSlot].RequestedSpeed = SanitizeSpeed(speed);
         }
 
         public float GetCurrentClipSpeed()
         {
-            return m_CurrentClipPlayable.IsValid()
-                ? (float)m_CurrentClipPlayable.GetSpeed()
-                : 1f;
+            if (!IsSlotValid(m_ActiveClipSlot))
+                return 1f;
+
+            ref ClipClock clock = ref m_ClipClocks[m_ActiveClipSlot];
+
+            return clock.Held ? 0f : clock.RequestedSpeed;
         }
 
         public void PlayClip(AnimationClip clip, float transitionTime, int loopCount)
@@ -165,13 +372,8 @@ namespace SilverPillar.Animation
             if (data == null || data.Clip == null)
                 return;
 
-            if (m_CurrentAnimationRoutine != null &&
-                m_CurrentAnimationData != null &&
-                !m_CurrentAnimationData.IsInterruptable)
-            {
-                QueueAnimation(data);
+            if (IsPlayingNonInterruptableClip())
                 return;
-            }
 
             m_CurrentSequence = null;
 
@@ -200,14 +402,8 @@ namespace SilverPillar.Animation
             }
         }
 
-        public void CancelCurrentClip(float transitionTime, bool cancelQueued)
+        public void CancelCurrentClip(float transitionTime)
         {
-
-            if (cancelQueued)
-            {
-                CancelCurrentQueuedClip();
-            }
-
             if (m_CurrentAnimationData == null)
                 return;
 
@@ -218,26 +414,12 @@ namespace SilverPillar.Animation
             m_CurrentAnimationRoutine = StartCoroutine(FadeCurrentClipToAnimator(transitionTime, routineToStop));
         }
 
-        public void CancelCurrentQueuedClip()
-        {
-            if (m_QueuedAnimationData == null)
-                return;
-
-            m_QueuedAnimationData = null;
-        }
-
-
-        public void CancelClip(AnimationClip clip, float transitionTime, bool cancelQueued)
+        public void CancelClip(AnimationClip clip, float transitionTime)
         {
             if (clip == null)
                 return;
 
-            if (cancelQueued)
-            {
-                CancelQueuedClip(clip);
-            }
-
-            if (m_CurrentAnimationData == null || 
+            if (m_CurrentAnimationData == null ||
                 m_CurrentAnimationData.Clip.GetInstanceID() != clip.GetInstanceID())
                 return;
 
@@ -248,25 +430,11 @@ namespace SilverPillar.Animation
             m_CurrentAnimationRoutine = StartCoroutine(FadeCurrentClipToAnimator(transitionTime, routineToStop));
         }
 
-        public void CancelQueuedClip(AnimationClip clip)
+        private bool IsPlayingNonInterruptableClip()
         {
-            if (clip == null || m_QueuedAnimationData == null)
-                return;
-
-            if (m_QueuedAnimationData.Clip.GetInstanceID() == clip.GetInstanceID())
-                m_QueuedAnimationData = null;
-        }
-
-        private void QueueAnimation(AnimationClipData data)
-        {
-            if (m_QueuedAnimationData == null)
-            {
-                m_QueuedAnimationData = data;
-                return;
-            }
-
-            if (!data.IsInterruptable || m_QueuedAnimationData.IsInterruptable)
-                m_QueuedAnimationData = data;
+            return m_CurrentAnimationRoutine != null &&
+                   m_CurrentAnimationData != null &&
+                   !m_CurrentAnimationData.IsInterruptable;
         }
 
         private void PlayAnimationImmediately(AnimationClipData data)
@@ -290,16 +458,125 @@ namespace SilverPillar.Animation
             if (sequence == null || sequence.Count == 0)
                 return;
 
+            if (IsPlayingNonInterruptableClip())
+                return;
+
+            // Starting a new sequence from a retained or completed pose
+            // should blend directly from it, not flash the animator controller
+            // while the first clip is being initialized.
+            int retainedSlot = IsSlotValid(m_RetainedPoseSlot)
+                ? m_RetainedPoseSlot
+                : IsHoldingCompletedPose() ? m_ActiveClipSlot : -1;
+
+            m_RetainedPoseSlot = -1;
+
             StopCurrentAnimationRoutine();
-            DestroyAllClipInputs();
+
+            if (IsSlotValid(retainedSlot))
+            {
+                HoldSlot(retainedSlot);
+                DestroySlot(retainedSlot == 0 ? 1 : 0);
+                SetOnlyClipWeight(retainedSlot, 1f);
+            }
+            else
+            {
+                retainedSlot = -1;
+                DestroyAllClipInputs();
+            }
 
             m_CurrentSequence = sequence;
             m_CurrentAnimationData = null;
             m_CurrentAction = null;
-            m_QueuedAnimationData = null;
 
             m_CurrentAnimationRoutine = StartCoroutine(
-                ExecuteSequenceRoutine(sequence, type, loopCount, blendBeforeClipEnd));
+                ExecuteSequenceRoutine(sequence, type, loopCount, blendBeforeClipEnd, retainedSlot));
+        }
+
+        private bool IsHoldingCompletedPose()
+        {
+            return m_CurrentAnimationRoutine == null &&
+                   m_CurrentAnimationData != null &&
+                   m_CurrentAnimationData.PauseOnLastFrame &&
+                   IsSlotValid(m_ActiveClipSlot);
+        }
+
+        // Release all references to the old sequence/data while leaving its
+        // visible pose connected. This is safe even if the owner immediately
+        // reuses every AnimationClipData object in the old list.
+        //
+        // A phase request can arrive before its final coroutine resumes,
+        // so retain an in-flight pose as well as an already completed pose.
+        internal bool TryRetainSequencePose(List<AnimationClipData> sequence)
+        {
+            if (sequence == null ||
+                !ReferenceEquals(m_CurrentSequence, sequence))
+            {
+                return false;
+            }
+
+            bool slot0Valid = IsSlotValid(0);
+            bool slot1Valid = IsSlotValid(1);
+
+            if (!slot0Valid && !slot1Valid)
+                return false;
+
+            // When replacing an in-progress two-clip blend, retaining the
+            // dominant input avoids briefly showing the nearly invisible
+            // incoming clip's opening pose.
+            int slot;
+
+            if (slot0Valid && slot1Valid)
+            {
+                float weight0 = m_Mixer.GetInputWeight(ClipInputA);
+                float weight1 = m_Mixer.GetInputWeight(ClipInputB);
+
+                slot = weight0 == weight1
+                    ? m_ActiveClipSlot
+                    : weight0 > weight1 ? 0 : 1;
+
+                if (!IsSlotValid(slot))
+                    slot = 0;
+            }
+            else
+            {
+                slot = slot0Valid ? 0 : 1;
+            }
+
+            bool wasPlaying = m_CurrentAnimationRoutine != null;
+            AnimationClipData previousData = m_CurrentAnimationData;
+
+            StopCurrentAnimationRoutine();
+
+            // Do not jump an in-progress clip to the last frame. Keep the
+            // sampled pose, unless that clip's bounded clock has completed.
+            if (GetSlotElapsed(slot) >= GetSlotDuration(slot))
+                HoldSlotAtEnd(slot);
+            else
+                HoldSlot(slot);
+
+            DestroySlot(slot == 0 ? 1 : 0);
+            SetOnlyClipWeight(slot, 1f);
+
+            m_ActiveClipSlot = slot;
+            m_RetainedPoseSlot = slot;
+            CompleteAnimation();
+
+            // Match StopSequence's existing interruption semantics. These
+            // owner-controlled sequences may reuse their data immediately.
+            if (wasPlaying)
+                previousData?.PrintEnd(gameObject);
+
+            return true;
+        }
+
+        // Only used if the replacement turned out to contain no valid clips.
+        internal void DiscardRetainedPose()
+        {
+            if (m_RetainedPoseSlot < 0)
+                return;
+
+            DestroySlot(m_RetainedPoseSlot);
+            SetAnimatorOnly();
         }
 
         // Immediate cancellation for an owned sequence, even before its first clip
@@ -320,7 +597,6 @@ namespace SilverPillar.Animation
             m_CurrentSequence = null;
             m_CurrentAnimationData = null;
             m_CurrentAction = null;
-            m_QueuedAnimationData = null;
 
             if (wasPlaying)
                 previousData?.PrintEnd(gameObject);
@@ -347,25 +623,22 @@ namespace SilverPillar.Animation
             yield return WaitDelay(data);
 
             IAction action = StartClipOnSlot(data, 0, 0f);
+            float transitionTime = Mathf.Max(0f, data.TransitionTime);
 
             int currentLoop = 0;
-            float transitionTime = Mathf.Max(0f, data.TransitionTime);
-            float clipDuration = Mathf.Max(0.001f, data.Clip.length);
+            float clipDuration = GetSlotDuration(0);
 
             while (data.LoopCount < 0 || currentLoop < data.LoopCount)
             {
-                float elapsed = 0f;
+                if (currentLoop > 0)
+                    RestartSlot(0);
 
-                if (currentLoop > 0 && m_CurrentClipPlayable.IsValid())
-                    m_CurrentClipPlayable.SetTime(0);
-
-                while (elapsed < clipDuration)
+                while (IsSlotValid(0))
                 {
-                    if (!m_CurrentClipPlayable.IsValid())
-                        yield break;
+                    float elapsed = GetSlotElapsed(0);
 
-                    float dt = GetDeltaTime(data.UpdateMode);
-                    float logicDelta = dt * Mathf.Max(0f, data.ClipSpeed);
+                    if (elapsed >= clipDuration)
+                        break;
 
                     float weight = 1f;
 
@@ -384,37 +657,23 @@ namespace SilverPillar.Animation
 
                     SetAnimatorToClipWeights(0, Mathf.Clamp01(weight));
 
-                    action?.UpdateAction();
-
-                    elapsed += logicDelta;
+                    if (!IsPaused())
+                        action?.UpdateAction();
 
                     yield return ShouldUseFixedUpdate(data.UpdateMode)
                         ? m_WaitForFixedUpdate
                         : null;
                 }
 
+                if (!IsSlotValid(0))
+                    yield break;
+
                 currentLoop++;
             }
 
             if (data.PauseOnLastFrame)
             {
-                SetAnimatorToClipWeights(0, 1f);
-
-                if (m_CurrentClipPlayable.IsValid())
-                {
-                    float freezeTime = Mathf.Max(0f, data.Clip.length - 0.001f);
-                    m_CurrentClipPlayable.SetTime(freezeTime);
-                    m_CurrentClipPlayable.SetSpeed(0f);
-                }
-
-                action?.EndAction();
-                data.OnAnimationEnd?.Invoke();
-                data.PrintEnd(gameObject);
-
-                if (m_QueuedAnimationData != null)
-                {
-                    CompleteAnimationAndPlayQueued();
-                }
+                CompleteHeldClip(0, action, data);
             }
             else
             {
@@ -426,15 +685,15 @@ namespace SilverPillar.Animation
             List<AnimationClipData> sequence,
             AnimationSequenceType type,
             int loopCount,
-            bool blendBeforeClipEnd)
+            bool blendBeforeClipEnd,
+            int retainedSlot)
         {
             int totalSequenceLoops = 0;
             bool isInfiniteSequence = loopCount < 0;
 
             AnimationClipData currentData = null;
             IAction currentAction = null;
-            int currentSlot = 0;
-            float currentElapsed = 0f;
+            int currentSlot = retainedSlot == 0 ? 1 : 0;
             int currentClipCompletedLoops = 0;
             int lastRandomIndex = -1;
 
@@ -459,98 +718,60 @@ namespace SilverPillar.Animation
                         yield return WaitDelay(currentData);
 
                         currentAction = StartClipOnSlot(currentData, currentSlot, 0f);
-                        currentElapsed = 0f;
                         currentClipCompletedLoops = 0;
 
-                        yield return FadeFromAnimatorIntoClip(
-                            currentData,
-                            currentAction,
-                            currentSlot,
-                            value => currentElapsed = value
-                        );
+                        if (IsSlotValid(retainedSlot))
+                        {
+                            yield return FadeFromRetainedPoseIntoClip(
+                                currentData, currentAction, retainedSlot, currentSlot);
+
+                            if (!IsSlotValid(currentSlot))
+                                yield break;
+
+                            DestroySlot(retainedSlot);
+                            retainedSlot = -1;
+                        }
+                        else
+                        {
+                            retainedSlot = -1;
+                            yield return FadeFromAnimatorIntoClip(
+                                currentData, currentAction, currentSlot);
+                        }
                     }
 
-                    float currentDuration = Mathf.Max(0.001f, currentData.Clip.length);
+                    float currentDuration = GetSlotDuration(currentSlot);
                     float currentTransition = blendBeforeClipEnd
                         ? Mathf.Max(0f, currentData.TransitionTime)
                         : 0f;
 
                     while (ShouldRepeatCurrentClip(currentData, currentClipCompletedLoops))
                     {
-                        yield return PlayClipLoopUntilEnd(currentData, currentAction, currentSlot, currentElapsed);
+                        yield return PlayClipLoopUntilEnd(currentData, currentAction, currentSlot);
 
                         if (!IsSlotValid(currentSlot))
                             yield break;
 
                         currentClipCompletedLoops++;
-                        currentElapsed = 0f;
 
-                        m_ClipPlayables[currentSlot].SetTime(0);
-                        m_ClipPlayables[currentSlot].SetSpeed(currentData.ClipSpeed);
+                        RestartSlot(currentSlot);
                         SetOnlyClipWeight(currentSlot, 1f);
                     }
 
-                    if (isFinalClipInSequence)
+                    if (isFinalClipInSequence || currentData.PauseOnLastFrame)
                     {
-                        yield return PlayClipUntilFinalFade(currentData, currentAction, currentSlot, currentElapsed);
+                        yield return PlayClipUntilFinalFade(currentData, currentAction, currentSlot);
 
-                        currentAction?.EndAction();
-                        currentData.OnAnimationEnd?.Invoke();
-                        currentData.PrintEnd(gameObject);
+                        if (!IsSlotValid(currentSlot))
+                            yield break;
 
                         if (currentData.PauseOnLastFrame)
                         {
-                            SetAnimatorToClipWeights(currentSlot, 1f);
-
-                            if (IsSlotValid(currentSlot))
-                            {
-                                float freezeTime = Mathf.Max(0f, currentData.Clip.length - 0.001f);
-                                m_ClipPlayables[currentSlot].SetTime(freezeTime);
-                                m_ClipPlayables[currentSlot].SetSpeed(0f);
-                            }
-
-                            m_CurrentAnimationRoutine = null;
-                            m_CurrentAnimationData = currentData;
-                            m_CurrentAction = null;
-
-                            if (m_QueuedAnimationData != null)
-                                CompleteAnimationAndPlayQueued();
-
-                            yield break;
+                            CompleteHeldClip(currentSlot, currentAction, currentData);
                         }
-
-                        DestroySlot(currentSlot);
-                        SetAnimatorOnly();
-
-                        currentData = null;
-                        currentAction = null;
-                        currentElapsed = 0f;
-                        currentClipCompletedLoops = 0;
-                        break;
-                    }
-                    if (currentData.PauseOnLastFrame)
-                    {
-                        yield return PlayClipUntilFinalFade(currentData, currentAction, currentSlot, currentElapsed);
-
-                        SetOnlyClipWeight(currentSlot, 1f);
-
-                        if (IsSlotValid(currentSlot))
+                        else
                         {
-                            float freezeTime = Mathf.Max(0f, currentData.Clip.length - 0.001f);
-                            m_ClipPlayables[currentSlot].SetTime(freezeTime);
-                            m_ClipPlayables[currentSlot].SetSpeed(0f);
+                            FinishAnimation(currentAction, currentData);
                         }
-
-                        currentAction?.EndAction();
-                        currentData.OnAnimationEnd?.Invoke();
-                        currentData.PrintEnd(gameObject);
-
-                        m_CurrentAnimationRoutine = null;
-                        m_CurrentAnimationData = currentData;
-                        m_CurrentAction = null;
-
-                        if (m_QueuedAnimationData != null)
-                            CompleteAnimationAndPlayQueued();
 
                         yield break;
                     }
@@ -566,18 +787,14 @@ namespace SilverPillar.Animation
                         ? currentDuration
                         : Mathf.Max(0f, currentDuration - currentTransition);
 
-                    while (currentElapsed < blendStartTime)
+                    while (GetSlotElapsed(currentSlot) < blendStartTime)
                     {
                         if (!IsSlotValid(currentSlot))
                             yield break;
 
-                        float dt = GetDeltaTime(currentData.UpdateMode);
-                        float logicDelta = dt * Mathf.Max(0f, currentData.ClipSpeed);
-
                         SetOnlyClipWeight(currentSlot, 1f);
-                        currentAction?.UpdateAction();
-
-                        currentElapsed += logicDelta;
+                        if (!IsPaused())
+                            currentAction?.UpdateAction();
 
                         yield return ShouldUseFixedUpdate(currentData.UpdateMode)
                             ? m_WaitForFixedUpdate
@@ -593,9 +810,7 @@ namespace SilverPillar.Animation
                     {
                         // The outgoing clip has completed its duration. Hold
                         // its last pose during the incoming clip's transition.
-                        m_ClipPlayables[currentSlot].SetTime(
-                            Mathf.Max(0f, currentData.Clip.length - 0.001f));
-                        m_ClipPlayables[currentSlot].SetSpeed(0f);
+                        HoldSlotAtEnd(currentSlot);
                     }
 
                     yield return WaitDelay(nextData);
@@ -605,7 +820,6 @@ namespace SilverPillar.Animation
 
                     int nextSlot = currentSlot == 0 ? 1 : 0;
                     IAction nextAction = StartClipOnSlot(nextData, nextSlot, 0f);
-                    float nextElapsed = 0f;
 
                     // In additive mode, the next clip's transition is part of
                     // its own playback time, not the outgoing clip's duration.
@@ -619,8 +833,9 @@ namespace SilverPillar.Animation
 
                         if (IsSlotValid(nextSlot))
                         {
-                            m_ClipPlayables[nextSlot].SetTime(0f);
-                            m_ClipPlayables[nextSlot].SetSpeed(nextData.ClipSpeed);
+                            // The next clip already starts at time zero. Its
+                            // speed will be bounded before each graph tick.
+                            RestartSlot(nextSlot);
                         }
 
                         if (m_Graph.IsValid())
@@ -635,11 +850,9 @@ namespace SilverPillar.Animation
                         currentData = nextData;
                         currentAction = nextAction;
                         currentSlot = nextSlot;
-                        currentElapsed = nextElapsed;
                         currentClipCompletedLoops = 0;
 
                         m_ActiveClipSlot = currentSlot;
-                        m_CurrentClipPlayable = m_ClipPlayables[currentSlot];
                         m_CurrentAnimationData = currentData;
                         m_CurrentAction = currentAction;
 
@@ -649,37 +862,38 @@ namespace SilverPillar.Animation
                         continue;
                     }
 
-                    float blendElapsed = 0f;
+                    double blendStartedAt = m_GraphElapsed;
                     bool frozeOutgoingClip = !blendBeforeClipEnd;
 
-                    while (blendElapsed < blendDuration)
+                    while (m_GraphElapsed - blendStartedAt < blendDuration)
                     {
                         if (!IsSlotValid(currentSlot) || !IsSlotValid(nextSlot))
                             yield break;
 
                         if (!frozeOutgoingClip)
                         {
-                            m_ClipPlayables[currentSlot].SetSpeed(0f);
+                            HoldSlot(currentSlot);
                             frozeOutgoingClip = true;
                         }
 
-                        float nextDt = GetDeltaTime(nextData.UpdateMode);
-                        float nextLogicDelta = nextDt * Mathf.Max(0f, nextData.ClipSpeed);
-
-                        float t = Mathf.Clamp01(blendElapsed / blendDuration);
+                        float t = Mathf.Clamp01(
+                            (float)((m_GraphElapsed - blendStartedAt) / blendDuration));
 
                         SetClipToClipWeights(currentSlot, nextSlot, t);
 
-                        currentAction?.UpdateAction();
-                        nextAction?.UpdateAction();
-
-                        nextElapsed += nextLogicDelta;
-                        blendElapsed += nextDt;
+                        if (!IsPaused())
+                        {
+                            currentAction?.UpdateAction();
+                            nextAction?.UpdateAction();
+                        }
 
                         yield return ShouldUseFixedUpdate(nextData.UpdateMode)
                             ? m_WaitForFixedUpdate
                             : null;
                     }
+
+                    if (!IsSlotValid(currentSlot) || !IsSlotValid(nextSlot))
+                        yield break;
 
                     SetClipToClipWeights(currentSlot, nextSlot, 1f);
 
@@ -692,11 +906,9 @@ namespace SilverPillar.Animation
                     currentData = nextData;
                     currentAction = nextAction;
                     currentSlot = nextSlot;
-                    currentElapsed = nextElapsed;
                     currentClipCompletedLoops = 0;
 
                     m_ActiveClipSlot = currentSlot;
-                    m_CurrentClipPlayable = m_ClipPlayables[currentSlot];
                     m_CurrentAnimationData = currentData;
                     m_CurrentAction = currentAction;
 
@@ -710,11 +922,13 @@ namespace SilverPillar.Animation
                     break;
             }
 
-            m_CurrentAnimationRoutine = null;
-            m_CurrentAnimationData = null;
-            m_CurrentAction = null;
+            if (IsSlotValid(retainedSlot))
+            {
+                DestroySlot(retainedSlot);
+                SetAnimatorOnly();
+            }
 
-            CompleteAnimationAndPlayQueued();
+            CompleteAnimation();
         }
 
         private bool ShouldRepeatCurrentClip(AnimationClipData data, int completedLoops)
@@ -730,22 +944,16 @@ namespace SilverPillar.Animation
             return completedLoops < targetLoops - 1;
         }
 
-        private IEnumerator PlayClipLoopUntilEnd(AnimationClipData data, IAction action, int slot, float elapsed)
+        private IEnumerator PlayClipLoopUntilEnd(AnimationClipData data, IAction action, int slot)
         {
-            float duration = Mathf.Max(0.001f, data.Clip.length);
+            float duration = GetSlotDuration(slot);
 
-            while (elapsed < duration)
+            while (IsSlotValid(slot) && GetSlotElapsed(slot) < duration)
             {
-                if (!IsSlotValid(slot))
-                    yield break;
-
-                float dt = GetDeltaTime(data.UpdateMode);
-                float logicDelta = dt * Mathf.Max(0f, data.ClipSpeed);
-
                 SetOnlyClipWeight(slot, 1f);
-                action?.UpdateAction();
 
-                elapsed += logicDelta;
+                if (!IsPaused())
+                    action?.UpdateAction();
 
                 yield return ShouldUseFixedUpdate(data.UpdateMode)
                     ? m_WaitForFixedUpdate
@@ -806,7 +1014,6 @@ namespace SilverPillar.Animation
                 DestroySlot(fromSlot);
 
                 m_ActiveClipSlot = toSlot;
-                m_CurrentClipPlayable = m_ClipPlayables[toSlot];
                 m_CurrentAnimationData = newData;
                 m_CurrentAction = newAction;
 
@@ -814,27 +1021,31 @@ namespace SilverPillar.Animation
                 yield break;
             }
 
-            float elapsed = 0f;
+            double blendStartedAt = m_GraphElapsed;
 
-            while (elapsed < blendDuration)
+            while (m_GraphElapsed - blendStartedAt < blendDuration)
             {
                 if (!IsSlotValid(fromSlot) || !IsSlotValid(toSlot))
                     yield break;
 
-                float dt = GetDeltaTime(newData.UpdateMode);
-                float t = Mathf.Clamp01(elapsed / blendDuration);
+                float t = Mathf.Clamp01(
+                    (float)((m_GraphElapsed - blendStartedAt) / blendDuration));
 
                 SetClipToClipWeights(fromSlot, toSlot, t);
 
-                previousAction?.UpdateAction();
-                newAction?.UpdateAction();
-
-                elapsed += dt;
+                if (!IsPaused())
+                {
+                    previousAction?.UpdateAction();
+                    newAction?.UpdateAction();
+                }
 
                 yield return ShouldUseFixedUpdate(newData.UpdateMode)
                     ? m_WaitForFixedUpdate
                     : null;
             }
+
+            if (!IsSlotValid(fromSlot) || !IsSlotValid(toSlot))
+                yield break;
 
             SetClipToClipWeights(fromSlot, toSlot, 1f);
 
@@ -845,18 +1056,15 @@ namespace SilverPillar.Animation
             DestroySlot(fromSlot);
 
             m_ActiveClipSlot = toSlot;
-            m_CurrentClipPlayable = m_ClipPlayables[toSlot];
             m_CurrentAnimationData = newData;
             m_CurrentAction = newAction;
 
             yield return ContinueSingleClipAfterInterrupt(newData, newAction, toSlot);
-
-            m_CurrentAnimationRoutine = null;
         }
 
         private IEnumerator ContinueSingleClipAfterInterrupt(AnimationClipData data, IAction action, int slot)
         {
-            float clipDuration = Mathf.Max(0.001f, data.Clip.length);
+            float clipDuration = GetSlotDuration(slot);
             float transitionTime = Mathf.Max(0f, data.TransitionTime);
 
             int currentLoop = 0;
@@ -866,18 +1074,17 @@ namespace SilverPillar.Animation
                 if (!IsSlotValid(slot))
                     yield break;
 
-                float elapsed = 0f;
-
                 if (currentLoop > 0)
-                    m_ClipPlayables[slot].SetTime(0);
+                    RestartSlot(slot);
 
-                while (elapsed < clipDuration)
+                // Do not reset the first loop's elapsed time here. The clip
+                // has already advanced during the preceding crossfade.
+                while (IsSlotValid(slot))
                 {
-                    if (!IsSlotValid(slot))
-                        yield break;
+                    float elapsed = GetSlotElapsed(slot);
 
-                    float dt = GetDeltaTime(data.UpdateMode);
-                    float logicDelta = dt * Mathf.Max(0f, data.ClipSpeed);
+                    if (elapsed >= clipDuration)
+                        break;
 
                     float weight = 1f;
 
@@ -892,37 +1099,23 @@ namespace SilverPillar.Animation
 
                     SetAnimatorToClipWeights(slot, Mathf.Clamp01(weight));
 
-                    action?.UpdateAction();
-
-                    elapsed += logicDelta;
+                    if (!IsPaused())
+                        action?.UpdateAction();
 
                     yield return ShouldUseFixedUpdate(data.UpdateMode)
                         ? m_WaitForFixedUpdate
                         : null;
                 }
 
+                if (!IsSlotValid(slot))
+                    yield break;
+
                 currentLoop++;
             }
 
             if (data.PauseOnLastFrame)
             {
-                SetAnimatorToClipWeights(slot, 1f);
-
-                if (IsSlotValid(slot))
-                {
-                    float freezeTime = Mathf.Max(0f, data.Clip.length - 0.001f);
-                    m_ClipPlayables[slot].SetTime(freezeTime);
-                    m_ClipPlayables[slot].SetSpeed(0f);
-                }
-
-                action?.EndAction();
-                data.OnAnimationEnd?.Invoke();
-                data.PrintEnd(gameObject);
-
-                if (m_QueuedAnimationData != null)
-                {
-                    CompleteAnimationAndPlayQueued();
-                }
+                CompleteHeldClip(slot, action, data);
             }
             else
             {
@@ -949,19 +1142,7 @@ namespace SilverPillar.Animation
 
             if (duration <= 0f)
             {
-                SetAnimatorOnly();
-
-                action?.EndAction();
-                data?.OnAnimationEnd?.Invoke();
-                data?.PrintEnd(gameObject);
-
-                DestroySlot(slot);
-
-                m_CurrentAnimationRoutine = null;
-                m_CurrentSequence = null;
-                m_CurrentAnimationData = null;
-                m_CurrentAction = null;
-
+                FinishAnimation(action, data);
                 yield break;
             }
 
@@ -972,39 +1153,60 @@ namespace SilverPillar.Animation
                 if (!IsSlotValid(slot))
                     yield break;
 
-                float dt = Time.deltaTime;
+                float dt = IsPaused() ? 0f : Time.deltaTime;
                 float t = Mathf.Clamp01(elapsed / duration);
 
                 SetAnimatorToClipWeights(slot, 1f - t);
 
-                action?.UpdateAction();
+                if (!IsPaused())
+                    action?.UpdateAction();
 
                 elapsed += dt;
                 yield return null;
             }
 
-            SetAnimatorOnly();
+            FinishAnimation(action, data);
+        }
 
-            action?.EndAction();
-            data?.OnAnimationEnd?.Invoke();
-            data?.PrintEnd(gameObject);
+        private IEnumerator FadeFromRetainedPoseIntoClip(
+            AnimationClipData data,
+            IAction action,
+            int fromSlot,
+            int toSlot)
+        {
+            float duration = Mathf.Max(0f, data.TransitionTime);
+            double startedAt = m_GraphElapsed;
 
-            DestroySlot(slot);
+            while (duration > 0f && m_GraphElapsed - startedAt < duration)
+            {
+                if (!IsSlotValid(fromSlot) || !IsSlotValid(toSlot))
+                    yield break;
 
-            m_CurrentAnimationRoutine = null;
-            m_CurrentSequence = null;
-            m_CurrentAnimationData = null;
-            m_CurrentAction = null;
+                float t = Mathf.Clamp01(
+                    (float)((m_GraphElapsed - startedAt) / duration));
+
+                SetClipToClipWeights(fromSlot, toSlot, t);
+
+                if (!IsPaused())
+                    action?.UpdateAction();
+
+                yield return ShouldUseFixedUpdate(data.UpdateMode)
+                    ? m_WaitForFixedUpdate
+                    : null;
+            }
+
+            if (IsSlotValid(toSlot))
+                SetClipToClipWeights(fromSlot, toSlot, 1f);
         }
 
         private IEnumerator FadeFromAnimatorIntoClip(
             AnimationClipData data,
             IAction action,
-            int slot,
-            Action<float> setElapsed)
+            int slot)
         {
-            float elapsed = 0f;
-            float transitionTime = Mathf.Max(0f, data.TransitionTime);
+            float transitionTime = Mathf.Min(
+                Mathf.Max(0f, data.TransitionTime),
+                GetSlotDuration(slot));
 
             if (transitionTime <= 0f)
             {
@@ -1012,42 +1214,38 @@ namespace SilverPillar.Animation
                 yield break;
             }
 
-            while (elapsed < transitionTime)
+            while (IsSlotValid(slot))
             {
-                if (!IsSlotValid(slot))
-                    yield break;
+                float elapsed = GetSlotElapsed(slot);
 
-                float dt = GetDeltaTime(data.UpdateMode);
-                float logicDelta = dt * Mathf.Max(0f, data.ClipSpeed);
+                if (elapsed >= transitionTime)
+                    break;
 
-                float weight = Mathf.Clamp01(elapsed / transitionTime);
-                SetAnimatorToClipWeights(slot, weight);
+                SetAnimatorToClipWeights(slot, Mathf.Clamp01(elapsed / transitionTime));
 
-                action?.UpdateAction();
-
-                elapsed += logicDelta;
-                setElapsed?.Invoke(elapsed);
+                if (!IsPaused())
+                    action?.UpdateAction();
 
                 yield return ShouldUseFixedUpdate(data.UpdateMode)
                     ? m_WaitForFixedUpdate
                     : null;
             }
 
-            SetAnimatorToClipWeights(slot, 1f);
+            if (IsSlotValid(slot))
+                SetAnimatorToClipWeights(slot, 1f);
         }
 
-        private IEnumerator PlayClipUntilFinalFade(AnimationClipData data, IAction action, int slot, float elapsed)
+        private IEnumerator PlayClipUntilFinalFade(AnimationClipData data, IAction action, int slot)
         {
-            float duration = Mathf.Max(0.001f, data.Clip.length);
+            float duration = GetSlotDuration(slot);
             float transition = Mathf.Max(0f, data.TransitionTime);
 
-            while (elapsed < duration)
+            while (IsSlotValid(slot))
             {
-                if (!IsSlotValid(slot))
-                    yield break;
+                float elapsed = GetSlotElapsed(slot);
 
-                float dt = GetDeltaTime(data.UpdateMode);
-                float logicDelta = dt * Mathf.Max(0f, data.ClipSpeed);
+                if (elapsed >= duration)
+                    break;
 
                 float weight = 1f;
 
@@ -1060,9 +1258,8 @@ namespace SilverPillar.Animation
 
                 SetAnimatorToClipWeights(slot, Mathf.Clamp01(weight));
 
-                action?.UpdateAction();
-
-                elapsed += logicDelta;
+                if (!IsPaused())
+                    action?.UpdateAction();
 
                 yield return ShouldUseFixedUpdate(data.UpdateMode)
                     ? m_WaitForFixedUpdate
@@ -1074,24 +1271,18 @@ namespace SilverPillar.Animation
         {
             Initialize();
 
-            m_Graph.SetTimeUpdateMode(
-                data.UpdateMode is AnimationClipTimeMode.Unscaled or AnimationClipTimeMode.UnscaledFixed
-                    ? DirectorUpdateMode.UnscaledGameTime
-                    : DirectorUpdateMode.GameTime
-            );
+            m_GraphTimeMode = data.UpdateMode;
 
             DestroySlot(slot);
 
             m_ClipPlayables[slot] = AnimationClipPlayable.Create(m_Graph, data.Clip);
-            m_ClipPlayables[slot].SetSpeed(data.ClipSpeed);
-            m_ClipPlayables[slot].SetTime(startTime);
+            InitializeSlotClock(slot, data, startTime);
 
             int input = GetClipInput(slot);
             m_Graph.Connect(m_ClipPlayables[slot], 0, m_Mixer, input);
             m_Mixer.SetInputWeight(input, 0f);
 
             m_ActiveClipSlot = slot;
-            m_CurrentClipPlayable = m_ClipPlayables[slot];
             m_CurrentAnimationData = data;
 
             IAction action = data.Action?.Clone();
@@ -1159,7 +1350,8 @@ namespace SilverPillar.Animation
 
             while (delayRemaining > 0f)
             {
-                delayRemaining -= GetDeltaTime(data.UpdateMode);
+                if (!IsPaused())
+                    delayRemaining -= GetDeltaTime(data.UpdateMode);
 
                 yield return ShouldUseFixedUpdate(data.UpdateMode)
                     ? m_WaitForFixedUpdate
@@ -1167,34 +1359,49 @@ namespace SilverPillar.Animation
             }
         }
 
-        private void FinishAnimation(IAction action, AnimationClipData data)
+        private void CompleteHeldClip(int slot, IAction action, AnimationClipData data)
         {
-            SetAnimatorOnly();
+            if (!IsSlotValid(slot))
+                return;
 
+            HoldSlotAtEnd(slot);
+            SetAnimatorToClipWeights(slot, 1f);
+
+            m_ActiveClipSlot = slot;
+
+            m_CurrentAnimationRoutine = null;
+            m_CurrentAnimationData = data;
+            m_CurrentAction = null;
+
+            // Apply the held pose at zero delta before notifying the caller.
+            // No native clip time advances during this evaluation.
+            if (m_Graph.IsValid() && m_Graph.IsPlaying())
+                m_Graph.Evaluate(0f);
+
+            // Keep the owning sequence reference so StopSequence can still
+            // cancel a held last frame.
             action?.EndAction();
             data.OnAnimationEnd?.Invoke();
             data.PrintEnd(gameObject);
-
-            DestroyAllClipInputs();
-
-            CompleteAnimationAndPlayQueued();
         }
 
-        private void CompleteAnimationAndPlayQueued()
+        private void FinishAnimation(IAction action, AnimationClipData data)
+        {
+            SetAnimatorOnly();
+            DestroyAllClipInputs();
+            CompleteAnimation();
+
+            action?.EndAction();
+            data?.OnAnimationEnd?.Invoke();
+            data?.PrintEnd(gameObject);
+        }
+
+        private void CompleteAnimation()
         {
             m_CurrentSequence = null;
             m_CurrentAnimationRoutine = null;
             m_CurrentAnimationData = null;
             m_CurrentAction = null;
-
-            if (m_QueuedAnimationData == null)
-                return;
-
-            AnimationClipData queuedData = m_QueuedAnimationData;
-            m_QueuedAnimationData = null;
-
-            DestroyAllClipInputs();
-            PlayAnimationImmediately(queuedData);
         }
 
         private void SetAnimatorOnly()
@@ -1277,10 +1484,15 @@ namespace SilverPillar.Animation
             if (m_ClipPlayables[slot].IsValid())
                 m_ClipPlayables[slot].Destroy();
 
+            m_ClipPlayables[slot] = default;
+            m_ClipClocks[slot] = default;
+
+            if (m_RetainedPoseSlot == slot)
+                m_RetainedPoseSlot = -1;
+
             if (m_ActiveClipSlot == slot)
             {
                 m_ActiveClipSlot = -1;
-                m_CurrentClipPlayable = default;
             }
         }
 
@@ -1315,7 +1527,7 @@ namespace SilverPillar.Animation
             m_Animator = GetComponent<Animator>();
 
             m_Graph = PlayableGraph.Create("AnimationClipPlayerGraph");
-            m_Graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
+            m_Graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
 
             m_Mixer = AnimationLayerMixerPlayable.Create(m_Graph, 3);
 

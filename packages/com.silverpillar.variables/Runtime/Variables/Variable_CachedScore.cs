@@ -8,9 +8,17 @@ namespace SilverPillar.Variables
     [Serializable]
     public class Variable_CachedScore : ICachedScore
     {
+        public enum FunctionType
+        {
+            GetCalculatedValue,
+            CalculateValue
+        }
+
         [Header("Variable")]
         [SerializeField]
         private Variable m_Variable;
+        [SerializeField]
+        private FunctionType m_FunctionType;
 
         [Header("Value To Return If No Variable")]
         [SerializeField]
@@ -28,7 +36,15 @@ namespace SilverPillar.Variables
         {
             if (m_Controller != null && m_Controller.HasVariable(m_Variable))
             {
-                return m_Controller.GetValue(m_Variable);
+                switch (m_FunctionType)
+                {
+                    case FunctionType.GetCalculatedValue:
+                        return m_Controller.GetCalculatedValue(m_Variable);
+                    case FunctionType.CalculateValue:
+                        return m_Controller.CalculateValue(m_Variable);
+                    default:
+                        break;
+                }
             }
 
             return m_DefaultValue;

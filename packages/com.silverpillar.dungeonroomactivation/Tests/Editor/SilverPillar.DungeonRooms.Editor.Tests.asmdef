@@ -1,0 +1,7 @@
+{
+    "name": "SilverPillar.DungeonRooms.Editor.Tests",
+    "references": ["SilverPillar.DungeonRooms"],
+    "includePlatforms": ["Editor"],
+    "optionalUnityReferences": ["TestAssemblies"],
+    "autoReferenced": false
+}

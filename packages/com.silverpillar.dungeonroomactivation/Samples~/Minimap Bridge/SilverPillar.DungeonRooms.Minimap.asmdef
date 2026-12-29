@@ -1,0 +1,9 @@
+{
+    "name": "SilverPillar.DungeonRooms.Minimap",
+    "rootNamespace": "SilverPillar.DungeonRooms.Minimap",
+    "references": [
+        "SilverPillar.DungeonRooms",
+        "SilverPillar.Minimap"
+    ],
+    "autoReferenced": true
+}

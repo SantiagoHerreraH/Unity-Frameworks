@@ -33,7 +33,7 @@ namespace SilverPillar.Core
         public UnityEvent<GameObject> m_OnRespawn = new();
 
         // The actual spawn point runs the timer. No separate runner GameObject is needed.
-        private readonly Dictionary<Spawner, Coroutine> m_PendingRespawns = new();
+        private readonly Dictionary<SpawnObject, Coroutine> m_PendingRespawns = new();
         private bool m_IsRegistered;
 
         public bool IsRegistered => m_IsRegistered;
@@ -95,39 +95,39 @@ namespace SilverPillar.Core
         /// Begins a delayed respawn on this SpawnPoint, rather than on the
         /// Spawner's GameObject (which will be deactivated during the delay).
         /// </summary>
-        internal bool ScheduleRespawn(Spawner spawner, float seconds)
+        internal bool ScheduleRespawn(SpawnObject spawnObject, float seconds)
         {
-            if (spawner == null || !IsAvailableForRespawn)
+            if (spawnObject == null || !IsAvailableForRespawn)
                 return false;
 
-            CancelScheduledRespawn(spawner);
+            CancelScheduledRespawn(spawnObject);
 
             if (seconds <= 0f)
             {
-                CompleteScheduledRespawn(spawner);
+                CompleteScheduledRespawn(spawnObject);
                 return true;
             }
 
-            m_PendingRespawns[spawner] = StartCoroutine(
-                WaitAndRespawn(spawner, seconds));
+            m_PendingRespawns[spawnObject] = StartCoroutine(
+                WaitAndRespawn(spawnObject, seconds));
             return true;
         }
 
-        internal void CancelScheduledRespawn(Spawner spawner)
+        internal void CancelScheduledRespawn(SpawnObject spawnObject)
         {
-            if (ReferenceEquals(spawner, null) ||
-                !m_PendingRespawns.TryGetValue(spawner, out Coroutine coroutine))
+            if (ReferenceEquals(spawnObject, null) ||
+                !m_PendingRespawns.TryGetValue(spawnObject, out Coroutine coroutine))
             {
                 return;
             }
 
             StopCoroutine(coroutine);
-            m_PendingRespawns.Remove(spawner);
+            m_PendingRespawns.Remove(spawnObject);
         }
 
         private void CancelAllScheduledRespawns()
         {
-            foreach (KeyValuePair<Spawner, Coroutine> pending in m_PendingRespawns)
+            foreach (KeyValuePair<SpawnObject, Coroutine> pending in m_PendingRespawns)
             {
                 if (pending.Value != null)
                     StopCoroutine(pending.Value);
@@ -139,19 +139,19 @@ namespace SilverPillar.Core
             m_PendingRespawns.Clear();
         }
 
-        private IEnumerator WaitAndRespawn(Spawner spawner, float seconds)
+        private IEnumerator WaitAndRespawn(SpawnObject spawnObject, float seconds)
         {
             yield return new WaitForSeconds(seconds);
 
             // Remove before invoking events; callbacks can request a new respawn.
-            m_PendingRespawns.Remove(spawner);
-            CompleteScheduledRespawn(spawner);
+            m_PendingRespawns.Remove(spawnObject);
+            CompleteScheduledRespawn(spawnObject);
         }
 
-        private void CompleteScheduledRespawn(Spawner spawner)
+        private void CompleteScheduledRespawn(SpawnObject spawnObject)
         {
-            if (spawner != null && spawner.CompleteRespawn(this))
-                m_OnRespawn?.Invoke(spawner.gameObject);
+            if (spawnObject != null && spawnObject.CompleteRespawn(this))
+                m_OnRespawn?.Invoke(spawnObject.gameObject);
         }
     }
 }

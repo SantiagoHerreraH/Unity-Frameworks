@@ -1,0 +1,6 @@
+{
+    "name": "SilverPillar.DungeonRooms.PlayMode.Tests",
+    "references": ["SilverPillar.DungeonRooms"],
+    "optionalUnityReferences": ["TestAssemblies"],
+    "autoReferenced": false
+}

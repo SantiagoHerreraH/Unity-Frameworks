@@ -8,17 +8,7 @@ namespace SilverPillar.Animation
     [Serializable]
     public class CancelAnimationClip_CachedGameAction : ICachedGameAction
     {
-        public enum CancelType
-        {
-            CancelClipCurrentOrQueued,
-            OnlyCancelCurrent,
-            OnlyCancelQueued
-        }
-
         [SerializeField]
-        private CancelType m_CancelType;
-
-        [SerializeField, HideIf(nameof(m_CancelType), CancelType.OnlyCancelQueued)]
         private float m_OutTransitionTime = 0.2f;
 
         [SerializeField, Tooltip("If null, will cancel the current clip independently of what it is")]
@@ -37,7 +27,6 @@ namespace SilverPillar.Animation
         public CancelAnimationClip_CachedGameAction(CancelAnimationClip_CachedGameAction other)
         {
             m_OutTransitionTime = other.m_OutTransitionTime;
-            m_CancelType = other.m_CancelType;
             m_ClipToCancel = other.m_ClipToCancel;
             m_FromWho = other.m_FromWho;
             m_Player = other.m_Player;
@@ -59,41 +48,13 @@ namespace SilverPillar.Animation
 
             if (m_ClipToCancel != null)
             {
-                switch (m_CancelType)
-                {
-                    case CancelType.CancelClipCurrentOrQueued:
-                        player.CancelClip(m_ClipToCancel, m_OutTransitionTime, true);
-                        break;
-                    case CancelType.OnlyCancelCurrent:
-                        player.CancelClip(m_ClipToCancel, m_OutTransitionTime, false);
-                        break;
-                    case CancelType.OnlyCancelQueued:
-                        player.CancelQueuedClip(m_ClipToCancel);
-                        break;
-                    default:
-                        break;
-                }
+
+                player.CancelClip(m_ClipToCancel, m_OutTransitionTime);
             }
             else
             {
-                switch (m_CancelType)
-                {
-                    case CancelType.CancelClipCurrentOrQueued:
-                        player.CancelCurrentClip(m_OutTransitionTime, true);
-                        break;
-                    case CancelType.OnlyCancelCurrent:
-                        player.CancelCurrentClip(m_OutTransitionTime, false);
-                        break;
-                    case CancelType.OnlyCancelQueued:
-                        player.CancelCurrentQueuedClip();
-                        break;
-                    default:
-                        break;
-                }
+                player.CancelCurrentClip(m_OutTransitionTime);
             }
-
-           
-
         }
 
         public GameObject GetGameObject()

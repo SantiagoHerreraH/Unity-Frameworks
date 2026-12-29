@@ -10,8 +10,38 @@ namespace SilverPillar.Variables
 {
     public class ComplexVariableController : SerializedMonoBehaviour, IVariableController
     {
+        [Serializable]
+        public struct CachedScoreAndScore
+        {
+            [OdinSerialize, ShowInInspector]
+            private ICachedScore m_ScoreCalculator;
+            private float? m_CachedScore;
+
+            public bool SetGameObject(GameObject gameObj)
+            {
+                return m_ScoreCalculator.SetGameObject(gameObj);
+            }
+
+            public float GetCalculatedScore()
+            {
+                if (m_CachedScore == null)
+                {
+                    m_CachedScore = m_ScoreCalculator.CalculateScore();
+                }
+
+                return m_CachedScore.Value;
+            }
+
+            public float CalculateScore()
+            {
+                m_CachedScore = m_ScoreCalculator.CalculateScore();
+
+                return m_CachedScore.Value;
+            }
+            
+        }
         [OdinSerialize, ShowInInspector]
-        private Dictionary<Variable, ICachedScore> m_Variable_To_Value = new();
+        private Dictionary<Variable, CachedScoreAndScore> m_Variable_To_Value = new();
 
         private bool m_Initialized = false;
 
@@ -20,13 +50,13 @@ namespace SilverPillar.Variables
             CheckInitialized();
         }
 
-        public float GetValue(Variable variable)
+        public float GetCalculatedValue(Variable variable)
         {
             CheckInitialized();
 
             if (m_Variable_To_Value.ContainsKey(variable))
             {
-                return m_Variable_To_Value[variable].CalculateScore();
+                return m_Variable_To_Value[variable].GetCalculatedScore();
             }
 
             return 0;
@@ -52,6 +82,18 @@ namespace SilverPillar.Variables
         public bool HasVariable(Variable variable)
         {
             return m_Variable_To_Value.ContainsKey(variable);
+        }
+
+        public float CalculateValue(Variable variable)
+        {
+            CheckInitialized();
+
+            if (m_Variable_To_Value.ContainsKey(variable))
+            {
+                return m_Variable_To_Value[variable].CalculateScore();
+            }
+
+            return 0;
         }
     }
 }

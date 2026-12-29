@@ -44,14 +44,17 @@ namespace SilverPillar.Animation
             {
                 m_WhichActionAnimationClipChooser = m_WhichActionAnimationClipChooser,
                 m_Player = m_Player,
+                m_WhichActionAnimationName = m_WhichActionAnimationName,
                 m_ActionAnimationName = m_ActionAnimationName,
-                m_WhatToPlay = m_WhatToPlay
+                m_WhatToPlay = m_WhatToPlay,
+                m_Self = m_Self,
+                m_CachedPlayer = m_CachedPlayer,
             };
         }
 
         public void Execute()
         {
-            if (m_CachedPlayer == null || m_ActionAnimationName == null)
+            if (m_CachedPlayer == null)
                 return;
 
             switch (m_WhichActionAnimationName)
@@ -90,6 +93,11 @@ namespace SilverPillar.Animation
         }
         private void PlaySpecific()
         {
+            if (m_ActionAnimationName == null)
+            {
+                Debug.LogError($"Action Animation name is NULL in {nameof(PlayActionAnimationClip_CachedGameAction)} in {m_Self.name}");
+                return;
+            }
             switch (m_WhatToPlay)
             {
                 case WhatToPlay.PreAction:
