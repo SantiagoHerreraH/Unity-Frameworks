@@ -59,7 +59,7 @@ namespace SilverPillar.Core
 
         // ─── Instance State ──────────────────────────────────────────────────
 
-        private bool m_Initialized;
+        private bool m_SingletonInitialized;
         private bool m_HasShutdown;
 
         // ─── Public API ──────────────────────────────────────────────────────
@@ -136,7 +136,7 @@ namespace SilverPillar.Core
                 }
             }
 
-            m_Initialized = true;
+            m_SingletonInitialized = true;
 
             SceneManager.sceneLoaded += HandleSceneLoaded;
             SceneManager.sceneUnloaded += HandleSceneUnloaded;
@@ -146,7 +146,7 @@ namespace SilverPillar.Core
 
         private void OnDestroy()
         {
-            if (!m_Initialized)
+            if (!m_SingletonInitialized)
             {
                 return;
             }
@@ -165,7 +165,7 @@ namespace SilverPillar.Core
 
         private void OnApplicationQuit()
         {
-            if (!m_Initialized)
+            if (!m_SingletonInitialized)
             {
                 return;
             }

@@ -150,7 +150,7 @@ namespace SilverPillar.Notifier
 
             foreach (var listener in listeners)
             {
-                listener.TriggerListen();
+                listener.TriggerChannelListen();
             }
         }
 
@@ -227,7 +227,7 @@ namespace SilverPillar.Notifier
 
         public void AddListener(ChannelListener listener)
         {
-            if (listener.CanListenTo(this) && !m_PossibleChannelListenersSet.Contains(listener))
+            if (listener.SharesChannelsWith(this) && !m_PossibleChannelListenersSet.Contains(listener))
             {
                 m_PossibleChannelListeners.Add(listener);
                 m_PossibleChannelListenersSet.Add(listener);
@@ -354,11 +354,19 @@ namespace SilverPillar.Notifier
 
         private void NotifyListeners()
         {
-            for (int i = 0; i < m_PossibleChannelListeners.Count; i++)
+            for (int i = 0; i < m_PossibleChannelListeners.Count; )
             {
+                var currentListener = m_PossibleChannelListeners[i];
+
                 if (m_NotifyIf == null || m_NotifyIf.IsFulfilled(m_PossibleChannelListeners[i].gameObject))
                 {
                     NotifyListener(m_PossibleChannelListeners[i]);
+                }
+
+                if (i < m_PossibleChannelListeners.Count && 
+                    currentListener == m_PossibleChannelListeners[i]) // this means this listener didn't remove itself after listen
+                {
+                    i++;
                 }
             }
         }

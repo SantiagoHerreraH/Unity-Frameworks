@@ -37,6 +37,14 @@ namespace SilverPillar.Notifier
         private List<Channel> m_ChannelsToListenTo = new();
 
 
+        [Title("Limit Listens")]
+        [SerializeField]
+        private bool m_LimitListens = false;
+        [OdinSerialize, ShowIf(nameof(m_LimitListens)), Tooltip("Zero or less means there is no limit. When max count is achieved, this component is simply disabled.")]
+        private IntCachedScore m_MaxNumberOfListens;
+        private int? m_MaxNumberOfListensValue = null;
+        private int m_CurrentNumberOfListens;
+
         [Title("Events")]
         [SerializeField, Tooltip("Triggered on static and non static calls. Triggered before everything.")]
         private UnityEvent m_OnListen = new();
@@ -189,6 +197,11 @@ namespace SilverPillar.Notifier
 
         private void Awake()
         {
+            if (m_LimitListens)
+            {
+                m_MaxNumberOfListens?.SetGameObject(gameObject);
+            }
+
             if (m_WhenToRegister == WhenToRegister.OnAwake)
             {
                 Register(this);
@@ -243,14 +256,17 @@ namespace SilverPillar.Notifier
                     break;
             }
 
+            IncreaseListenCountAndDisableIfArrivedAtMaxListenCount();
+
         }
 
-        public void TriggerListen()
+        public void TriggerChannelListen()
         {
             m_OnListen.Invoke();
+            IncreaseListenCountAndDisableIfArrivedAtMaxListenCount();
         }
 
-        public bool CanListenTo(ChannelNotifier notifier)
+        public bool SharesChannelsWith(ChannelNotifier notifier)
         {
             return m_ListenOnAllChannels || NotifierChannelMatchesListenerChannel(notifier);
         }
@@ -271,6 +287,28 @@ namespace SilverPillar.Notifier
             }
 
             return false;
+        }
+
+        private void IncreaseListenCountAndDisableIfArrivedAtMaxListenCount()
+        {
+            if (m_LimitListens)
+            {
+                if (m_MaxNumberOfListensValue == null)
+                {
+                    m_MaxNumberOfListensValue = m_MaxNumberOfListens.CalculateScoreAsInt();
+                }
+
+                if (m_MaxNumberOfListensValue > 0)
+                {
+                    ++m_CurrentNumberOfListens;
+
+                    if (m_CurrentNumberOfListens >= m_MaxNumberOfListensValue.Value)
+                    {
+                        m_CurrentNumberOfListens = 0;
+                        enabled = false;
+                    }
+                }
+            }
         }
 
         private void TriggerActions(ChannelNotifier notifier)
