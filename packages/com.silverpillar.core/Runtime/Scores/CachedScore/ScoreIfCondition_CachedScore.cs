@@ -12,27 +12,27 @@ namespace SilverPillar.Core
         private ICachedCondition m_Condition;
 
         [SerializeField]
-        private float m_ScoreIfFalse;
+        private ICachedScore m_ScoreIfFalse;
 
         [SerializeField]
-        private float m_ScoreIfTrue;
+        private ICachedScore m_ScoreIfTrue;
 
         public ScoreIfCondition_CachedScore() { }
         public ScoreIfCondition_CachedScore(ScoreIfCondition_CachedScore other)
         {
             m_Condition = other.m_Condition.Clone();
-            m_ScoreIfFalse = other.m_ScoreIfFalse;
-            m_ScoreIfTrue = other.m_ScoreIfTrue;
+            m_ScoreIfFalse = other.m_ScoreIfFalse.Clone();
+            m_ScoreIfTrue = other.m_ScoreIfTrue.Clone();
         }
 
         public float CalculateScore()
         {
             if (m_Condition.IsFulfilled())
             {
-                return m_ScoreIfTrue;
+                return m_ScoreIfTrue.CalculateScore();
             }
 
-            return m_ScoreIfFalse;
+            return m_ScoreIfFalse.CalculateScore();
         }
 
         public ICachedScore Clone()
@@ -47,7 +47,11 @@ namespace SilverPillar.Core
 
         public bool SetGameObject(GameObject self)
         {
-            return m_Condition.SetGameObject(self);
+            bool allGood = true;
+            allGood &= m_ScoreIfFalse.SetGameObject(self);
+            allGood &= m_ScoreIfTrue.SetGameObject(self);
+            allGood &= m_Condition.SetGameObject(self);
+            return allGood;
         }
     }
 }

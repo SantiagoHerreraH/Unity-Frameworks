@@ -62,17 +62,30 @@ namespace SilverPillar.EventTools
 
         [Title("On First Trigger")]
         [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
-        private bool m_CallNormalEventOnFirstTrigger;
+        private bool m_CallNormalEventOnFirstTrigger = true;
 
         [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
         private UnityEvent m_OnFirstTrigger;
 
         [Title("On Last Trigger")]
         [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
-        private bool m_CallNormalEventOnLastTrigger;
+        private bool m_CallNormalEventOnLastTrigger = true;
 
         [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
         private UnityEvent m_OnLastTrigger;
+
+        private enum LimitSideCases
+        {
+            CallFirstTriggerNormalEventAndLastTrigger,
+            CallFirstTriggerAndNormalEvent,
+            CallNormalEventAndLastTrigger,
+            CallFirstTriggerOnly,
+            CallNormalEventOnly,
+            CallLastTriggerOnly
+        }
+        [Title("Limit Sidecases")]
+        [SerializeField, ShowIf(nameof(m_LimitTriggerNumber))]
+        private LimitSideCases m_WhatToCallIfLimitIsOne;
 
         private int m_CallNumberPerTrigger = 1;
         private int m_MaxTriggerNumber = 1;
@@ -188,13 +201,36 @@ namespace SilverPillar.EventTools
             bool isFirstTrigger = m_CurrentTriggerNumber == 1;
             bool isLastTrigger = m_CurrentTriggerNumber == m_MaxTriggerNumber;
 
-            bool callNormalEvent;
+            bool callNormalEvent = true ;
 
             if (isFirstTrigger && isLastTrigger)
             {
-                callNormalEvent =
-                    m_CallNormalEventOnFirstTrigger ||
-                    m_CallNormalEventOnLastTrigger;
+                switch (m_WhatToCallIfLimitIsOne)
+                {
+                    case LimitSideCases.CallFirstTriggerNormalEventAndLastTrigger:
+                        
+                        break;
+                    case LimitSideCases.CallFirstTriggerAndNormalEvent:
+                        isLastTrigger = false;
+                        break;
+                    case LimitSideCases.CallNormalEventAndLastTrigger:
+                        isFirstTrigger = false;
+                        break;
+                    case LimitSideCases.CallFirstTriggerOnly:
+                        callNormalEvent = false;
+                        isLastTrigger = false;
+                        break;
+                    case LimitSideCases.CallNormalEventOnly:
+                        isLastTrigger = false;
+                        isFirstTrigger = false;
+                        break;
+                    case LimitSideCases.CallLastTriggerOnly:
+                        callNormalEvent = false;
+                        isFirstTrigger = false;
+                        break;
+                    default:
+                        break;
+                }
             }
             else if (isFirstTrigger)
             {
@@ -203,10 +239,6 @@ namespace SilverPillar.EventTools
             else if (isLastTrigger)
             {
                 callNormalEvent = m_CallNormalEventOnLastTrigger;
-            }
-            else
-            {
-                callNormalEvent = true;
             }
 
             if (isFirstTrigger)
