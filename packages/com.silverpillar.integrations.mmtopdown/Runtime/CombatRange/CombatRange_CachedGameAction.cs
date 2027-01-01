@@ -26,7 +26,7 @@ namespace SilverPillar.Integrations.MMTopDown
         private SelfType m_WhichCombatRangeType;
 
         [SerializeField, ShowIf(nameof(m_WhichCombatRangeType), SelfType.CustomGameObject)]
-        private CombatRangeChooser m_CombatRangeType;
+        private CombatRange m_CombatRange;
 
         [SerializeField]
         private RangeConditionType m_RangeConditionType;
@@ -42,8 +42,8 @@ namespace SilverPillar.Integrations.MMTopDown
             // Pre-cache component if tracking the host GameObject
             if (m_WhichCombatRangeType == SelfType.ThisGameObject)
             {
-                m_CombatRangeType = m_SelfGameObject.GetComponent<CombatRangeChooser>();
-                if (m_CombatRangeType == null)
+                m_CombatRange = m_SelfGameObject.GetComponent<CombatRange>();
+                if (m_CombatRange == null)
                 {
                     Debug.LogError($"[{nameof(CombatRange_CachedCondition)}] CombatRangeType component missing on {gameObj.name}");
                     return false;
@@ -60,7 +60,7 @@ namespace SilverPillar.Integrations.MMTopDown
 
         public bool IsFulfilled()
         {
-            CombatRangeChooser targetComponent = GetCombatRangeComponent();
+            CombatRange targetComponent = GetCombatRangeComponent();
             if (targetComponent == null)
             {
                 return false;
@@ -86,25 +86,25 @@ namespace SilverPillar.Integrations.MMTopDown
             return new CombatRange_CachedCondition()
             {
                 m_WhichCombatRangeType = this.m_WhichCombatRangeType,
-                m_CombatRangeType = this.m_CombatRangeType,
+                m_CombatRange = this.m_CombatRange,
                 m_RangeConditionType = this.m_RangeConditionType,
                 m_SelfGameObject = this.m_SelfGameObject
             };
         }
 
-        private CombatRangeChooser GetCombatRangeComponent()
+        private CombatRange GetCombatRangeComponent()
         {
             if (m_WhichCombatRangeType == SelfType.CustomGameObject)
             {
-                return m_CombatRangeType;
+                return m_CombatRange;
             }
 
-            if (m_CombatRangeType == null && m_SelfGameObject != null)
+            if (m_CombatRange == null && m_SelfGameObject != null)
             {
-                m_CombatRangeType = m_SelfGameObject.GetComponent<CombatRangeChooser>();
+                m_CombatRange = m_SelfGameObject.GetComponent<CombatRange>();
             }
 
-            return m_CombatRangeType;
+            return m_CombatRange;
         }
     }
 }
